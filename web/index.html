@@ -16,6 +16,7 @@
       <nav aria-label="Workspace">
         <button data-view="demo" aria-current="page"><i data-icon="map"></i>Live demo</button>
         <button data-view="activity"><i data-icon="activity"></i>Activity</button>
+        <button data-view="checks"><i data-icon="check"></i>Checks</button>
         <a href="/docs" target="_blank" rel="noopener">API docs<i data-icon="external"></i></a>
       </nav>
       <div class="connection" id="connection" role="status">Connecting</div>
@@ -36,6 +37,7 @@
         <button class="button primary" id="run"><i data-icon="play"></i><span>Run live demo</span></button>
         <button class="button icon-btn" id="reset" aria-label="Reset demo" title="Reset demo"><i data-icon="reset"></i></button>
       </div>
+      <button class="button primary" id="run-checks" hidden><i data-icon="play"></i><span>Run dispatch checks</span></button>
     </section>
     <div class="error" id="error" role="alert" hidden></div>
     <div class="layout" id="demo">
@@ -120,6 +122,60 @@
       </div>
       <p id="log-info"></p>
       <ol id="events"></ol>
+    </section>
+    <section id="checks" aria-label="Live checks" hidden>
+      <div id="checks-status" role="status">These two sample orders run separately from your live demo.</div>
+      <div class="layout">
+        <div class="card dispatch-checks">
+          <section id="surge-result" data-result="ready">
+            <div class="section-title">
+              <h2><i data-icon="focus"></i>Surge dispatch</h2>
+              <span class="pill">Ready</span>
+            </div>
+            <p>When no local rider is free, expand the search from 3 km to 6 km.</p>
+            <div class="radius">
+              <div><small>Local slots free</small><strong id="free-slots">—</strong></div>
+              <div><small>Rider distance</small><strong id="rider-distance">—</strong></div>
+              <div><small>Search radius</small><strong id="search-radius">—</strong></div>
+            </div>
+          </section>
+          <section id="batch-result" data-result="ready">
+            <div class="section-title">
+              <h2><i data-icon="route"></i>Two-stop route</h2>
+              <span class="pill">Ready</span>
+            </div>
+            <p>Compare one rider’s route with both customers’ delivery estimates at pickup.</p>
+            <ol class="batch-stops">
+              <li>
+                <span class="stop-number" aria-label="Stop 1">1</span>
+                <div><h3>Customer A</h3><small id="order-a">First drop-off</small></div>
+                <div><small>Rider ETA</small><strong id="route-a">—</strong></div>
+                <div><small>Customer ETA</small><strong id="customer-a">—</strong></div>
+              </li>
+              <li>
+                <span class="stop-number" aria-label="Stop 2">2</span>
+                <div><h3>Customer B</h3><small id="order-b">Second drop-off</small></div>
+                <div><small>Rider ETA</small><strong id="route-b">—</strong></div>
+                <div><small>Customer ETA</small><strong id="customer-b">—</strong></div>
+              </li>
+            </ol>
+            <div id="route-outcome"><i data-icon="scooter"></i><span>Waiting for the two orders</span></div>
+          </section>
+        </div>
+        <section class="card" id="limit-result" data-result="ready">
+          <div class="section-title">
+            <h2><i data-icon="chat"></i>Support limit</h2>
+            <span class="pill">Optional</span>
+          </div>
+          <p>After 20 questions in a minute, support should pause replies for Customer A and keep answering Customer B.</p>
+          <dl class="limit-readings">
+            <div><dt>Customer A<small>At the limit</small></dt><dd id="limit-a">—</dd></div>
+            <div><dt>Customer B<small>Separate account</small></dt><dd id="limit-b">—</dd></div>
+          </dl>
+          <button id="check-limit" class="button dark" disabled>Check support limit<i data-icon="arrow"></i></button>
+          <p id="limit-status" role="status">Run the dispatch checks first. This optional test sends up to 42 support requests.</p>
+        </section>
+      </div>
     </section>
     <footer><span>Tomato Live · Simulation environment</span><a href="/docs" target="_blank" rel="noopener">API docs<i data-icon="external"></i></a></footer>
   </main>

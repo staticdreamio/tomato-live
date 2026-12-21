@@ -28,13 +28,25 @@ jobs:
       - run: python local.py -m pytest -q
       - run: python local.py recovery
       - run: python local.py multiprocess_check.py
-      - run: python local.py simulate.py
+      - name: Verify 200 deliveries and replay reservations
+        run: |
+          mkdir -p measurements
+          python local.py simulate.py default --output measurements/default.json
+          python audit.py measurements/default.trace.json
       - name: Extended private scenarios
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/codex/live-studio'
         run: |
           for mode in fault hotspot fanout eval; do
-            python local.py simulate.py "$mode"
+            python local.py simulate.py "$mode" --output "measurements/$mode.json"
           done
+          python audit.py measurements/eval.trace.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workload-evidence
+          path: measurements/*.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: PostgreSQL startup diagnostics
         if: failure()
         run: grep -E 'FATAL:|PANIC:|could not bind|could not create lock' pg-55432.log || true
@@ -62,9 +74,14 @@ jobs:
       - run: python ci/browser.py
       - name: Confirm the delivered orders survived a container replacement
         run: |
+          delivered() {
+            docker compose exec -T postgres psql -U tomato -Atc "select id from orders where status='DELIVERED' order by id"
+          }
+          before=$(delivered)
+          test "$(echo "$before" | wc -l)" -eq 4
           docker compose up --force-recreate -d --scale worker=2
           curl -fsS --retry 20 --retry-all-errors --retry-delay 2 localhost:8765/health
-          test "$(docker compose exec -T postgres psql -U tomato -Atc "select count(*) from orders where status='DELIVERED'")" = 2
+          test "$(delivered)" = "$before"
       - uses: actions/upload-artifact@v4
         with:
           name: demo-screenshots

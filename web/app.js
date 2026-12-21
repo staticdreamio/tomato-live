@@ -1,5 +1,6 @@
 import { icon } from './icons.js';
 import { displayMap, resetMap } from './map.js';
+import { connectChecks } from './bonus.js';
 
 const $ = id => document.getElementById(id);
 const menu = [
@@ -21,7 +22,7 @@ function restore(){
 }
 let state=restore();
 let auto=false, busy=false, nextAt=0, polling=false, asking=false, refreshing=false;
-let connected=false, stream=null, timeOffset=0, awaitingRejection=false;
+let connected=false, stream=null, timeOffset=0, awaitingRejection=false, unavailable=false;
 let heartbeat;
 const store=()=>{try {sessionStorage.setItem(storageKey, JSON.stringify(state));} catch {/* Storage may be disabled. */}};
 const customer = () => state.group?.customers[0];
@@ -39,15 +40,21 @@ function toast(message=''){
 }
 function fail(error) {
   auto=false;
+  if(state.group && [401,403,404].includes(error.status)){
+    unavailable=true;
+    connected=false;
+    stream?.abort();
+  }
   toast(error.message || 'Unable to reach the service. Retry the step or reset this demo.');
   render();
 }
 
-async function request(path, actor, body, headers={}) {
+async function request(path, actor, body, headers={}, check=false) {
+  const startup=path==='/health'||path.startsWith('/demo/session');
   if (actor) headers.Authorization='Bearer '+actor.token;
   if (body!=null) headers['Content-Type']='application/json';
   const response=await fetch(path,{
-    method:body===undefined?'GET':'POST', headers, signal:AbortSignal.timeout(16000),
+    method:body===undefined?'GET':'POST', headers, signal:AbortSignal.timeout(startup?90000:16000),
     body:body==null?undefined:JSON.stringify(body)
   });
   const result=await response.json().catch(()=>({}));
@@ -57,16 +64,24 @@ async function request(path, actor, body, headers={}) {
       [401,403,404].includes(response.status) ?
         'This demo session is unavailable. Reset to start a fresh order.' :
         (result.error?.message || 'Service unavailable')+'. Retry or reset the demo.';
-    throw Object.assign(new Error(text),{status:response.status});
+    throw Object.assign(new Error(text),{status:response.status,retryAfter:response.headers.get('Retry-After')});
   }
-  if(path.endsWith('/offers') && response.headers.has('date')){
+  if(check && response.status!==200)throw new Error('Unexpected response from the checks service.');
+  if(!check && path.endsWith('/offers') && response.headers.has('date')){
     timeOffset=Date.parse(response.headers.get('date'))+500-Date.now();
   }
   return result;
 }
+connectChecks((path,actor,body,headers)=>request(path,actor,body,headers,true));
+let checkingHealth=false;
 async function health(){
+  if(checkingHealth)return;
+  checkingHealth=true;
+  const wake=setTimeout(()=>{$('connection').textContent='Waking up…'},5000);
   let ok=false;
   try {ok=(await request('/health')).worker;} catch { /* Status is shown below. */ }
+  clearTimeout(wake);
+  checkingHealth=false;
   $('connection').textContent=ok?'System online':'Reconnecting';
   $('connection').className='connection '+(ok?'online':'offline');
 }
@@ -82,6 +97,7 @@ $('help').onclick=()=>openModal('How the demo works',`
   <p>Select a meal and run an automated delivery, or use the order button to advance one step at a time.</p>
   <p><b>Standard</b> assigns the closest rider. <b>Rider timeout</b> lets the first offer expire after 30 seconds before a second rider takes over. Offer clocks keep running while automation is paused.</p>
   <p>The map is a schematic of Bandra. Positions are simulated and sent to the live service. The ETA uses straight-line distances and a pickup allowance.</p>
+  <p>Open <b>Checks</b> to test surge dispatch, a two-stop route and customer support limits in a separate session.</p>
   <p>Each run has its own test accounts. No real payment or delivery occurs. Reset to start another order.</p>`);
 $('menu').onclick=()=>{
   openModal('Choose a meal',menu.map((item,index)=>`
@@ -100,15 +116,21 @@ $('scenario').onchange=e=>{state.scenario=e.target.value;store();render()};
 
 function view(name){
   const demo=name==='demo';
-  $('title').textContent=demo?'Delivery simulator':'Activity';
+  $('title').textContent=demo?'Delivery simulator':name==='checks'?'Live checks':'Activity';
   $('demo').hidden=!demo;
-  $('activity').hidden=demo;
+  $('activity').hidden=name!=='activity';
+  $('checks').hidden=name!=='checks';
+  $('run-checks').hidden=name!=='checks';
+  document.querySelector('.actions').hidden=name==='checks';
   document.querySelectorAll('nav button').forEach(button=>{
     if(button.dataset.view===name)button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   });
-  if(!demo)refreshLog();
-  else $('messages').scrollTop=$('messages').scrollHeight;
+  if(name==='activity')refreshLog();
+  if(demo){
+    $('messages').scrollTop=$('messages').scrollHeight;
+    render();
+  }
   window.scrollTo({top:0,behavior:'instant'});
 }
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));
@@ -152,11 +174,34 @@ async function refreshLog(){
 function drawMessages(){
   const box=$('messages');
   const bottom=box.scrollHeight-box.scrollTop-box.clientHeight<20;
-  box.replaceChildren(...state.messages.map(({text,type})=>{
+  box.replaceChildren(...state.messages.map(({text,type,tools,reason,time})=>{
     const p=document.createElement('p');
     p.textContent=text;
     p.className=type;
-    return p;
+    if(!tools?.length)return p;
+    const group=document.createElement('div');
+    const details=document.createElement('details');
+    details.className='evidence';
+    const summary=document.createElement('summary');
+    summary.textContent='View evidence';
+    const records=document.createElement('small');
+    records.textContent='Tools used · '+tools.join(', ');
+    details.append(summary,records);
+    if(reason){
+      const code=document.createElement('small');
+      code.textContent='Delay reason · '+reason;
+      details.append(code);
+    }
+    if(time){
+      const date=document.createElement('small');
+      date.textContent='Checked at '+new Date(time).toLocaleString();
+      details.append(date);
+    }
+    details.ontoggle=()=>{
+      if(details.open)box.scrollTop+=Math.max(0,details.getBoundingClientRect().bottom-box.getBoundingClientRect().bottom);
+    };
+    group.append(p,details);
+    return group;
   }));
   $('mode').textContent=asking?'Checking…':(state.mode?state.mode[0].toUpperCase()+state.mode.slice(1)+' tools':'');
   $('ask').querySelector('button').disabled=asking;
@@ -206,7 +251,7 @@ async function ask(question) {
   try {
     const data=await request('/api/support/ask',customer(),{question,order_id:run.order.id});
     if(state!==run)return;
-    run.messages.push({type:'reply',text:supportText(data)});
+    run.messages.push({type:'reply',text:supportText(data),tools:data.selected_tools,reason:data.reason,time:data.as_of});
     run.mode=data.mode;
   } catch(err) {
     if(run===state)run.messages.push({type:'hint',text:err.message});
@@ -227,6 +272,7 @@ document.querySelectorAll('.prompts button').forEach(b=>b.onclick=()=>ask(b.text
 
 function action(){
   const order=state.order;
+  if(unavailable)return ['Session expired','Reset the demo to start a new order',true];
   if(!order)return ['Place order','Manual mode · Simulated payment'];
   if(terminal())return ['Start a new order','This simulation has ended.'];
   if(!order.paid)return ['Pay '+currency(order.total/100),'Simulated payment · No charge'];
@@ -268,7 +314,7 @@ function render() {
   $('scenario').value=state.scenario;
   $('scenario-label').textContent=$('scenario').selectedOptions[0].textContent;
   $('scenario').disabled=locked;
-  $('run').disabled=busy&&!auto;
+  $('run').disabled=unavailable||(busy&&!auto);
   const runLabel=auto?'Pause demo':terminal()?'Run again':order?'Resume demo':'Run live demo';
   if($('run').textContent.trim()!==runLabel)$('run').innerHTML=icon(auto?'pause':'play')+runLabel;
   $('reset').disabled=busy;
@@ -290,12 +336,12 @@ function render() {
     }).join('');
   }
   $('stream').classList.toggle('online',connected&&!terminal());
-  $('stream').textContent=terminal()?labels[order.status]:connected?'Live tracking':order?'Connecting…':'Ready to start';
+  $('stream').textContent=terminal()?labels[order.status]:unavailable?'Session expired':connected?'Live tracking':order?'Connecting…':'Ready to start';
   $('progress-text').textContent=!order?'':terminal()?'':assigned?riderName(riderIndex())+' · '+(state.order.status==='READY'?'To restaurant':'To customer'):
     state.offer?riderName(state.offer.index)+' · '+secondsLeft()+'s left':labels[order.status];
   $('expiry').hidden=!state.lateCode;
   $('expiry').textContent=state.lateCode?riderName(state.first.index)+' timed out · Late acceptance rejected (HTTP '+state.lateCode+')':'';
-  displayMap(state,riderIndex());
+  if(!$('demo').hidden)displayMap(state,riderIndex());
 }
 
 
@@ -333,17 +379,31 @@ async function track(run){
   stream?.abort();
   const ctrl=new AbortController();
   stream=ctrl;
-  while(run===state && !terminal() && !ctrl.signal.aborted){
+  while(run===state && !terminal() && !ctrl.signal.aborted && !unavailable){
+    // A quiet healthy stream still sends a heartbeat every ten seconds.
+    const connection=new AbortController();
+    const abort=()=>connection.abort();
+    ctrl.signal.addEventListener('abort',abort,{once:true});
+    let watchdog=setTimeout(abort,25000);
+    let retry=1600;
     try{
       const response=await fetch(orderPath()+'/track',{
-        headers:{Authorization:'Bearer '+customer().token,Accept:'text/event-stream'},signal:ctrl.signal
+        headers:{Authorization:'Bearer '+customer().token,Accept:'text/event-stream'},signal:connection.signal
       });
+      if(run!==state||ctrl.signal.aborted)return;
+      if([401,403,404].includes(response.status)){
+        fail({status:response.status,message:'This session is unavailable. Reset to start a fresh order.'});
+        return;
+      }
+      if(response.status===429)retry=1000*(Number(response.headers.get('Retry-After'))||5);
       if(!response.ok)throw new Error('No stream');
       const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
       let pending='';
       while(!ctrl.signal.aborted){
         const msg=await reader.read();
         if(run!==state||msg.done)break;
+        clearTimeout(watchdog);
+        watchdog=setTimeout(abort,25000);
         pending+=msg.value;
         const frames=pending.split(/\r?\n\r?\n/);
         pending=frames.pop();
@@ -355,9 +415,14 @@ async function track(run){
         }
       }
     }catch{/* A fresh snapshot is returned on reconnect. */}
+    finally{
+      clearTimeout(watchdog);
+      ctrl.signal.removeEventListener('abort',abort);
+      abort();
+    }
     if(ctrl.signal.aborted||state!==run)return;
     connected=false;render();
-    if(!terminal())await new Promise(done=>setTimeout(done,1600));
+    if(!terminal())await new Promise(done=>setTimeout(done,retry));
   }
 }
 
@@ -381,7 +446,7 @@ async function ping(i,point=state.group.positions[i]){
 }
 async function pingAll(){
   const run=state;
-  if(!run.order||terminal()||busy||heartbeat)return;
+  if(!run.order||terminal()||busy||heartbeat||unavailable)return;
   const i=riderIndex();
   try{
     heartbeat=i===-1 ? Promise.all([ping(0),ping(1)]) : ping(i);
@@ -393,7 +458,7 @@ const acceptOffer=offer=>request(riderPath(offer.index)+'/offers/'+offer.offer_i
 
 async function poll(){
   const run=state;
-  if(polling||busy||run.order?.status!=='READY'||riderIndex()!==-1)return;
+  if(polling||busy||unavailable||run.order?.status!=='READY'||riderIndex()!==-1)return;
   polling=true;
   try{
     const results=await Promise.all(run.group.riders.map((person,i)=>request(riderPath(i)+'/offers',person)));
@@ -500,7 +565,7 @@ async function advance(){
 }
 
 function fresh(repeat=false){
-  stream?.abort(); connected=false;auto=false;asking=false;
+  stream?.abort(); connected=false;auto=false;asking=false;unavailable=false;
   resetMap();
   timeOffset=0;
   const {item,quantity,scenario}=state;
@@ -509,7 +574,7 @@ function fresh(repeat=false){
   toast();store();render();drawLog();drawMessages();view('demo');
 }
 $('reset').onclick=()=>{
-  if(!state.order||terminal())return fresh();
+  if(!state.order||terminal()||unavailable)return fresh();
   const inTransit=state.order.status==='PICKED_UP';
   openModal('Reset this delivery?',inTransit?
     '<p>The rider has picked up this order. Finish the simulated delivery before starting a fresh order.</p><button class="button dark" id="confirm-reset">Finish and reset</button>':
@@ -548,7 +613,7 @@ setInterval(poll,850);
 setInterval(pingAll,5000);
 setInterval(health,30000);
 setInterval(()=>{
-  if(!connected&&state.order&&!terminal()&&!busy)snapshot().catch(fail);
+  if(!connected&&state.order&&!terminal()&&!busy&&!unavailable)snapshot().catch(fail);
 },6000);
 render();drawMessages();drawLog();health();
 if(state.order&&!terminal()){

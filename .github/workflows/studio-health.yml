@@ -1,0 +1,27 @@
+name: Studio availability
+on:
+  schedule:
+    - cron: '19 */8 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  readiness:
+    if: github.repository == 'staticdreamio/tomato-live'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the public worker after a possible free-instance wake
+        shell: bash
+        run: |
+          if [[ $(TZ=Asia/Kolkata date +%F) > 2027-01-31 ]]; then
+            exit 0
+          fi
+          for attempt in 1 2; do
+            if curl --fail --silent --show-error --max-time 110 https://tomato-live-studio.onrender.com/health |
+              jq -e '.worker == true and .failed_jobs == 0'; then
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "::error::Studio health failed twice. Check Render and the worker recovery runbook."
+          exit 1

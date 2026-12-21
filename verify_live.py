@@ -56,6 +56,7 @@ def main(local=False):
         assert root.is_success and root.url.path == "/" and "Tomato Live" in root.text
         for name in (
             "app.js",
+            "bonus.js",
             "icons.js",
             "map.js",
             "map.svg",
@@ -64,7 +65,7 @@ def main(local=False):
         ):
             asset = client.get("/static/" + name)
             assert asset.status_code == 200 and asset.content, name
-        print("Demo and six assets loaded")
+        print("Demo and seven assets loaded")
         schema = client.get("/openapi.json").raise_for_status().json()
     required = {
         (method.upper(), path)
@@ -73,6 +74,16 @@ def main(local=False):
         if method in {"get", "post", "put", "delete", "patch"}
     }
     assert EXPECTED <= required, EXPECTED - required
+    for method, path in EXPECTED:
+        responses = schema["paths"][path][method.lower()]["responses"]
+        content = responses["200"]["content"]
+        if path.endswith("/track"):
+            assert "event: snapshot" in content["text/event-stream"]["example"]
+        else:
+            assert "$ref" in content["application/json"]["schema"]
+        assert "Retry-After" in responses["429"]["headers"]
+        assert "$ref" in responses["422"]["content"]["application/json"]["schema"]
+    print("Verified 13 response models, the stream example and error contracts")
     passed = set()
     original = httpx.Client.send
 

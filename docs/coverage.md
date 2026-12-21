@@ -1,4 +1,20 @@
-# Tomato Live studio release | 21 December 2026
+# Release verification | 21 December 2026
+
+[Studio](https://tomato-live-studio.onrender.com/) · [Candidate branch](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio) · [Rehearsal](walkthrough.md)
+
+The rows below track the review follow-up starting from 3fe1cad. Older entries further down are historical.
+
+|Phase and priority|Implementation and private command|Result and remaining check|
+|---|---|---|
+|0 · P0 baseline|test_live.py and test_support.py, python local.py -m pytest -q -k "paraphrases or notes_and_retry or openapi_contract or no_rider_explanation or admin_pagination or bonus_session"|11 failed, 10 passed before the changes. Missing schemas, note conflicts, page data, bonus preset and six delay phrases reproduced. The new nearest-update test failed separately. The original hosted branches were main, codex/release-72c5492 and codex/live-studio.|
+|1 · P0 M3/M4/G1|worker.dispatch rolls an interrupted attempt back to a savepoint and retries after 40 ms. Run python local.py -m pytest -q -k "brief_nearest or locked_nearest or cross_radius or twenty_contentions"|4 passed in 40.03 s, no remaining claims. A long lock still permits skipping a position. The two-worker suite also covers a shared city and two isolated groups in one race.|
+|2 · P0 M1/M2/M6|contracts.py, api.py and verify_live.py. Run test_openapi_contract, test_notes_and_retry and test_idempotency_payment with the local launcher.|13 typed JSON operations and one SSE example. A changed note gives 409, an unknown order key gives 422. Webhook signatures still cover raw bytes. Organizer grader unavailable.|
+|3 · P0 M5/M7|support.py and api.load_evidence. Run python -m pytest test_support.py -q and the phase 0 command with admin_reasons and tracking_support added.|35 support unit tests passed. 23 focused tests passed against PostgreSQL including 101 open orders and fresh evidence timestamps. The free classifier is English-only.|
+|3 · P1 bonus UI|web/bonus.js, ci/browser.py. Run python local.py ci/browser.py with Playwright and Chromium installed.|Chrome observed 4.01 km, 172 s and 246 s for both rider and customer, then a 429 on request 21 and 200 for the other customer. Standard, reload, timeout and four deliveries passed.|
+|4 · P0 integrity|audit.py, simulate.py, local.py. Run python local.py -m pytest -q, python local.py demo.py timeout and python local.py multiprocess_check.py.|81 tests in 92.61 s, zero remaining claims. Timeout completed in 31.18 s. Movement across processes, shared quotas, disabled evaluation and minute reset passed. Load reports follow separately.|
+|5 · P0 hosting|ops/monitor.sql, .github/workflows/studio-health.yml|Confirmed the original monitor now runs every eight hours. Studio sampling is every four hours with a separate collection job seven minutes later. Actions checks the worker every eight hours. Scheduled execution and future uptime still depend on platform availability.|
+
+## Earlier studio release | 21 December 2026
 
 [Open the demo](https://tomato-live-studio.onrender.com/) | [Local measurements](evidence/studio.json) | [First studio build on GitHub Actions](https://github.com/staticdreamio/tomato-live/actions/runs/50809837989)
 
