@@ -23,6 +23,10 @@ if os.name == "posix":
     server_options += " -c unix_socket_directories="
 for number in (port, pgport):
     with socket.socket() as probe:
+        if os.name == "posix":
+            # Match PostgreSQL and Uvicorn after a previous run left TIME_WAIT
+            # sockets. A live listener still prevents binding this address.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind(("127.0.0.1", number))
 if not pathlib.Path(cluster, "PG_VERSION").exists():
     run(
