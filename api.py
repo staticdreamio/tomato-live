@@ -5,6 +5,7 @@ import hmac
 import re
 import logging
 import math
+import threading
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from fastapi import FastAPI, Request, Depends, Header, HTTPException
@@ -72,7 +73,30 @@ async def invalid(req, exc):
     )
 
 
+_window = -1
+_hits = {}
+_limit_lock = threading.Lock()
+
+
 def throttle(id, limit):
+    # Single-process preview only. Multi-process installations share SQL counters.
+    global _window
+    if os.getenv("LOCAL_RATE_LIMITS") == "1":
+        minute = int(time.time()) // 60
+        with _limit_lock:
+            if _window != minute:
+                _hits.clear()
+                _window = minute
+            hits = _hits[id] = _hits.get(id, 0) + 1
+    else:
+        hits = shared_hits(id)
+    if hits > limit:
+        raise HTTPException(
+            429, "Rate limit", headers={"Retry-After": str(60 - int(time.time()) % 60)}
+        )
+
+
+def shared_hits(id):
     with pool.connection() as d:
         hits = one(
             d,
@@ -80,10 +104,7 @@ def throttle(id, limit):
   on conflict(actor) do update set hits=case when limits.minute=excluded.minute then limits.hits+1 else 1 end,minute=excluded.minute returning hits""",
             id,
         )["hits"]
-    if hits > limit:
-        raise HTTPException(
-            429, "Rate limit", headers={"Retry-After": str(60 - int(time.time()) % 60)}
-        )
+    return hits
 
 
 def auth(
@@ -156,21 +177,24 @@ def actors(x: Actors, request: Request):
             for _ in range(getattr(x, role + "s")):
                 id = uid()
                 item = dict(id=id, token=token(id, role))
-                d.execute(
-                    "insert into actors values(%s,%s,%s,%s,%s)",
-                    (id, role, x.rider_capacity, x.near.lat, x.near.lng),
-                )
                 if role == "rider":
                     item["capacity"] = x.rider_capacity
-                    d.execute(
-                        "insert into slots select %s,generate_series(1,%s)",
-                        (id, x.rider_capacity),
-                    )
-                    d.execute(
-                        "insert into positions(r,lat,lng) values(%s,%s,%s)",
-                        (id, x.near.lat, x.near.lng),
-                    )
                 rows.append(item)
+            if rows:
+                ids = [row["id"] for row in rows]
+                d.execute(
+                    "insert into actors select unnest(%s::text[]),%s,%s,%s,%s",
+                    (ids, role, x.rider_capacity, x.near.lat, x.near.lng),
+                )
+                if role == "rider":
+                    d.execute(
+                        "insert into slots select r,n from unnest(%s::text[]) r cross join generate_series(1,%s) n",
+                        (ids, x.rider_capacity),
+                    )
+                    d.execute(
+                        "insert into positions(r,lat,lng) select unnest(%s::text[]),%s,%s",
+                        (ids, x.near.lat, x.near.lng),
+                    )
     return result
 
 
@@ -433,8 +457,18 @@ def accept(id: str, offerId: str, a: User):
 
 def snapshot(id, a, owner=False):
     with pool.connection() as d:
-        d.execute("set transaction isolation level repeatable read")
-        o = order(d, id, False)
+        o = one(
+            d,
+            """select o.*, s.lat shop_lat,s.lng shop_lng,p.lat,p.lng,p.seen,
+              p.seen<=now()-interval '60 seconds' stale,
+              (select jsonb_agg(jsonb_build_object('id',b.id,'dropoff',b.payload->'dropoff'))
+               from orders b where b.rider=o.rider and b.s=o.s and b.status=o.status
+               and b.status in ('READY','PICKED_UP')) siblings
+              from orders o join actors s on s.id=o.s left join positions p on p.r=o.rider
+              where o.id=%s""",
+            id,
+        )
+        check(o, 404, "No such order")
         allow(
             a["sub"] == o["c"]
             or (
@@ -446,39 +480,31 @@ def snapshot(id, a, owner=False):
         if o["status"] == "DELIVERED":
             info["eta_seconds"] = 0
         if o["rider"] and o["status"] in ("READY", "PICKED_UP"):
-            p = one(
-                d,
-                "select lat,lng,seen,seen<=now()-interval '60 seconds' stale from positions where r=%s",
-                o["rider"],
-            )
-            info["stale"] = p.pop("stale")
+            p = {k: o[k] for k in ("lat", "lng", "seen")}
+            info["stale"] = o["stale"]
             info["location"] = p
             dest = o["payload"]["dropoff"]
-            shop = one(d, "select lat,lng from actors where id=%s", o["s"])
+            shop = {"lat": o["shop_lat"], "lng": o["shop_lng"]}
 
             def dist(u, v):
-                return one(
-                    d,
-                    "select earth_distance(ll_to_earth(%s,%s),ll_to_earth(%s,%s)) m",
-                    u["lat"],
-                    u["lng"],
-                    v["lat"],
-                    v["lng"],
-                )["m"]
+                a, b = map(math.radians, (u["lat"], v["lat"]))
+                dl = math.radians(v["lng"] - u["lng"])
+                h = (
+                    math.sin((b - a) / 2) ** 2
+                    + math.cos(a) * math.cos(b) * math.sin(dl / 2) ** 2
+                )
+                return 2 * 6378168 * math.asin(min(1, math.sqrt(h)))
 
             start = shop if o["status"] == "READY" else p
             length = dist(start, dest)
-            siblings = d.execute(
-                "select id,payload from orders where rider=%s and s=%s and status=%s order by id",
-                (o["rider"], o["s"], o["status"]),
-            ).fetchall()
+            siblings = o["siblings"] or []
             if len(siblings) == 2:
                 stops = sorted(
                     [
                         (
-                            dist(start, b["payload"]["dropoff"]),
+                            dist(start, b["dropoff"]),
                             b["id"],
-                            b["payload"]["dropoff"],
+                            b["dropoff"],
                         )
                         for b in siblings
                     ]

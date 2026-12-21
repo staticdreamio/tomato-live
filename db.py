@@ -9,11 +9,20 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 load_dotenv()
+
+
+def configure(conn):
+    if os.getenv("TOMATO_SCHEMA") == "private":
+        conn.execute("set search_path to tomato, extensions, pg_catalog")
+        conn.commit()
+
+
 pool = ConnectionPool(
     os.environ["DATABASE_URL"],
     min_size=1,
     max_size=8,
     kwargs={"row_factory": dict_row},
+    configure=configure,
     open=False,
     timeout=5,
 )

@@ -46,6 +46,7 @@ def local_database():
 
 
 def main():
+    os.environ.setdefault("LOCAL_RATE_LIMITS","1")
     subprocess.run([sys.executable, "db.py"], check=True)
     children = []
 
@@ -64,6 +65,7 @@ def main():
                 "0.0.0.0",
                 "--port",
                 os.getenv("PORT", "7860"),
+                "--no-access-log",
             ],
         ]:
             children.append(subprocess.Popen([sys.executable, *command]))

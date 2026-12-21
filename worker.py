@@ -98,10 +98,12 @@ def dispatch(d, j):
         )
         return
     d.execute(
-        "update jobs set wave=wave+1,due=clock_timestamp()+interval '2 seconds' where o=%s",
+        "update jobs set wave=wave+1,due=clock_timestamp()+least(30,2+wave)*interval '1 second' where o=%s",
         (o,),
     )
-    event(d, o, "no_candidate")
+    recent = one(d, "select kind from events where o=%s order by seq desc limit 1", o)
+    if not recent or recent["kind"] != "no_candidate":
+        event(d, o, "no_candidate")
 
 
 def tick():
@@ -127,6 +129,7 @@ def tick():
 def run():
     pool.open()
     last = 0
+    idle = 0.05
     while True:
         if time.monotonic() - last > 2:
             with pool.connection() as d:
@@ -134,8 +137,11 @@ def run():
                     "insert into heartbeat values('worker',now()) on conflict(id) do update set seen=now()"
                 )
             last = time.monotonic()
-        if not tick():
-            time.sleep(0.1)
+        if tick():
+            idle = 0.05
+        else:
+            time.sleep(idle)
+            idle = min(idle * 1.5, 0.5)
 
 
 if __name__ == "__main__":
