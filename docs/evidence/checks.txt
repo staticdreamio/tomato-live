@@ -1,0 +1,41 @@
+Public preview read-only checks on 21 Dec 2026
+GET /health 200 worker true
+GET /docs 200
+GET /openapi.json 200
+Browser rendered operations and empty HTTPBearer dialog. Checked collapsed list at 390 x 844. No token entered.
+.pg-baseline/-m pytest -q
+19 passed in 38.35s
+History verified 6 winners, peak reservations 2 remaining 0
+red2
+FAILED test_live.py::test_position_lock_expiry - assert 200 == 409
+FAILED test_live.py::test_actor_limits - AssertionError: assert 200 == 422
+2 failed, 20 deselected in 2.63s
+matrix
+History verified 20 winners, peak reservations 1 remaining 0
+support-red
+FAILED test_support.py::test_partial_selection[selection0] - KeyError: 'reason'
+FAILED test_support.py::test_partial_selection[selection1] - KeyError: 'reason'
+FAILED test_support.py::test_partial_selection[selection2] - KeyError: 'unexp...
+FAILED test_support.py::test_partial_selection[selection3] - KeyError: 'unexp...
+FAILED test_support.py::test_partial_selection[selection4] - KeyError: 'unexp...
+FAILED test_support.py::test_partial_selection[selection5] - KeyError: 'unexp...
+FAILED test_support.py::test_partial_selection[selection6] - KeyError: 'unexp...
+7 failed, 9 passed in 0.41s
+recovery
+History verified {"events": {}, "winners": 0, "unique_offered": 0, "unoffered": 0, "server_seconds": {"50": null, "95": null, "99": null}, "remaining": 0, "postgres": 170006, "reassignment_seconds": {"50": null, "95": null, "99": null}}
+Stale heartbeat rejected
+Outage rejected
+Upgrade, rerun, persistent actor and worker recovery passed
+multi
+PASS disabled actor hook, movement across processes, shared throttle, actor isolation, minute reset
+History verified {"events": {"PLACED": 1, "paid": 1, "ACCEPTED": 1, "READY": 1, "offered": 1, "peak": 1, "assigned": 1, "CANCELLED": 1}, "winners": 1, "unique_offered": 1, "unoffered": 0, "server_seconds": {"50": 0.22056293487548828, "95": 0.22056293487548828, "99": 0.22056293487548828}, "remaining": 0, "postgres": 170006, "reassignment_seconds": {"50": null, "95": null, "99": null}}
+full
+Verified 14/14 documented operations
+.................backoff recovery seconds 30.08372120000422
+47 passed in 121.19s (0:02:01)
+History verified {"events": {"PLACED": 57, "paid": 54, "CANCELLED": 38, "ACCEPTED": 53, "READY": 51, "offered": 68, "peak": 2, "assigned": 40, "PICKED_UP": 15, "DELIVERED": 15, "no_candidate": 6, "expired": 22}, "winners": 40, "unique_offered": 46, "unoffered": 5, "server_seconds": {"50": 0.03778195381164551, "95": 0.08542513847351074, "99": 2.127722978591919}, "remaining": 0, "postgres": 170006, "reassignment_seconds": {"50": 0.040362, "95": 0.099178, "99": 0.108928}}
+.pg-clean/clean
+Verified 14/14 documented operations
+.................backoff recovery seconds 30.137454100011382
+49 passed in 122.43s (0:02:02)
+History verified {"events": {"PLACED": 57, "paid": 54, "CANCELLED": 35, "ACCEPTED": 53, "READY": 51, "offered": 68, "peak": 2, "assigned": 40, "PICKED_UP": 18, "DELIVERED": 18, "no_candidate": 6, "expired": 22}, "winners": 40, "unique_offered": 46, "unoffered": 5, "server_seconds": {"50": 0.03628683090209961, "95": 0.10315513610839844, "99": 2.1787359714508057}, "remaining": 0, "postgres": 170006, "reassignment_seconds": {"50": 0.045007, "95": 0.101778, "99": 0.111758}}

@@ -1,0 +1,5 @@
+.[('PLACED', Decimal('0.00'), None, None, None, None, None), ('paid', Decimal('0.00'), None, None, None, None, None), ('ACCEPTED', Decimal('0.01'), None, None, None, None, None), ('READY', Decimal('0.01'), None, None, None, None, None), ('offered', Decimal('0.11'), 'A', '3000.0', None, '1', '1000.0002860698954')]
+[(0, Decimal('29.91'))]
+[('PLACED', Decimal('0.00'), None, None, None, None, None), ('paid', Decimal('0.00'), None, None, None, None, None), ('ACCEPTED', Decimal('0.01'), None, None, None, None, None), ('READY', Decimal('0.01'), None, None, None, None, None), ('offered', Decimal('0.11'), 'A', '3000.0', None, '1', '1000.0002860698954'), ('expired', Decimal('30.17'), 'A', None, None, '1', None), ('no_candidate', Decimal('30.19'), None, None, None, None, None), ('offered', Decimal('32.27'), 'A', '3000.0', None, '1', '1000.0002860698954')]
+[(1, Decimal('26.99'))]
+FAILED test_live.py::test_cross_radius - Failed: missing offer

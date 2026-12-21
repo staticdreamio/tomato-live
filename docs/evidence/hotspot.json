@@ -1,0 +1,44 @@
+{
+  "mode": "hotspot",
+  "elapsed": 21.344850199995562,
+  "result": {
+    "control_seconds": 0.16145010001491755,
+    "hot_seconds": [
+      0.3089824999915436,
+      2.02636929997243,
+      5.124255699978676,
+      9.28869090002263,
+      14.436841299990192,
+      20.573959500005003
+    ]
+  },
+  "audit": {
+    "events": {
+      "PLACED": 7,
+      "paid": 7,
+      "ACCEPTED": 7,
+      "READY": 7,
+      "offered": 7,
+      "peak": 1,
+      "no_candidate": 5,
+      "assigned": 7,
+      "PICKED_UP": 7,
+      "DELIVERED": 7
+    },
+    "winners": 7,
+    "unique_offered": 7,
+    "unoffered": 0,
+    "server_seconds": {
+      "50": 5.579120874404907,
+      "95": 14.90255093574524,
+      "99": 14.90255093574524
+    },
+    "remaining": 0,
+    "postgres": 170006,
+    "reassignment_seconds": {
+      "50": null,
+      "95": null,
+      "99": null
+    }
+  }
+}

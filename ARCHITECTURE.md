@@ -16,7 +16,7 @@ flowchart LR
 
 ## Data and transaction boundaries
 
-Actors own orders as customer or restaurant. Each rider has one position and a fixed set of numbered slots. Orders store payload, price, lifecycle, payment flag and assigned rider. A payment has a globally unique event ID and unique order. Offers reference both an order and an existing slot. Jobs represent due dispatch work. Events preserve decisions for audit. The schema is in 001.sql and 002.sql.
+Actors own orders as customer or restaurant. Each rider has one position and a fixed set of numbered slots. Orders store payload, price, lifecycle, payment flag and assigned rider. A payment has a globally unique event ID and unique order. Offers reference both an order and an existing slot. Jobs represent due dispatch work. Events preserve decisions for audit. Migrations run in filename order through 003.sql.
 
 A unique customer/key pair serializes creation retries. A payment locks the order and checks its amount and lifecycle before inserting the unique receipt and marking paid in the same transaction. READY and the job become visible together. Request handlers never search for riders.
 
@@ -30,9 +30,9 @@ A timeout goes to the next candidate. When a wave runs dry the worker retries af
 
 Use direct parameterized SQL to keep lock scopes visible. PostgreSQL cube and earthdistance support GiST bounding-box lookup followed by exact spherical distance. The index covers current positions only. 100 riders at five-second intervals average 20 updates per second. At 60 seconds of silence the rider is excluded without waiting for a cleanup sweep. Beyond one city, partition by operating area, measure index churn and benchmark a separate geo cache before adding one.
 
-The SSE loop reads a repeatable-read snapshot every 500 ms and never holds a connection while waiting for the customer. Reconnection sends the latest snapshot. Hash IDs suppress identical frames within the connection. Intermediate transitions can coalesce. The database timeline preserves status events. For larger fanout use transactional notifications and per-order subscriber groups. The ETA assumes 5 m/s straight-line travel plus a minute for pickup. It is an estimate without road or traffic data. Stale positions suppress ETA.
+The SSE loop refreshes one statement snapshot on notification or after 500 ms and never holds a connection while waiting for the customer. Reconnection sends the latest snapshot. Hash IDs suppress identical frames within the connection. Intermediate transitions can coalesce. The database timeline preserves status events. For larger fanout consider sharing a snapshot among authorized readers. The ETA assumes 5 m/s straight-line travel plus a minute for pickup. It is an estimate without road or traffic data. Stale positions suppress ETA.
 
-Support classifies preparation beyond 15 minutes, recent offer expiry, empty candidate searches and stale telemetry. Missing evidence yields UNKNOWN. Strict templates prevent a model from writing a different status. The default classifier has a small English vocabulary. A hosted router is optional.
+Support classifies preparation beyond 15 minutes, recent offer expiry, empty candidate searches and stale telemetry. Missing evidence yields UNKNOWN. Strict templates prevent a model from writing a different status. The default classifier has a small English vocabulary. Hosted tool selection remains a release check.
 
 ## Operating limits
 
@@ -41,3 +41,61 @@ The hosted process runs one API instance with a thread-safe per-minute limiter. 
 The separate Supabase monitor in ops/monitor.sql checks the public health endpoint every ten minutes through January 31, 2027 IST. It records each outcome on the following run and unschedules itself at the cutoff. It sends no access tokens. It cannot restart a suspended account or override provider quotas.
 
 Use dedicated test infrastructure. Synthetic pricing, the public evaluation hook, loopback test authentication and a shared database owner in Compose are development choices. Separate migration and runtime roles before production. Local integration tests use a single machine. Hosted checks cross the public HTTPS proxy. No claim is made about regional failover, full-day throughput, hosted proxy latency or third-party uptime.
+
+## Dispatch walkthrough
+
+~~~mermaid
+sequenceDiagram
+  participant S as Shop
+  participant A as API
+  participant D as PostgreSQL
+  participant W as Worker
+  participant R as Rider B
+  S->>A: READY for paid ACCEPTED order
+  A->>D: Lock order, insert job and event, update status, commit
+  W->>D: Claim job, lock order and position A, reserve slot
+  Note over W,D: Deadline stored in the same transaction
+  W->>D: Expire A, exclude A in this wave, offer B
+  R->>A: Accept without a body
+  A->>D: Lock order, position and offer, conditionally activate
+  D-->>A: Event notification on commit
+  A-->>A: Wake readers and refresh authorized snapshots
+  R->>A: Pickup then delivery
+  A->>D: Mark matching claim done and append event
+~~~
+
+[001.sql](001.sql) declares exclusive_slot, exclusive_order and unique_winner. [002.sql](002.sql) bounds slot numbers. [003.sql](003.sql) fixes provisioned capacity and role, closes null claim loopholes and wakes readers. Roles and capacity are immutable through ordinary updates. Provision a new synthetic rider to change either.
+
+|Race|Lock order and decision|
+|---|---|
+|Checkout and payment|Unique (c,k) with INSERT ON CONFLICT, then payload comparison. Payment locks the order before inserting a receipt unique by both event and order.|
+|READY|Order FOR UPDATE, INSERT jobs, append event, update order. A rollback removes all three changes.|
+|Worker|worker.CLAIM takes a due job FOR UPDATE SKIP LOCKED. dispatch locks its order, expires only the pending ID with deadline <= clock_timestamp(), locks one position and rechecks a free slot under READ COMMITTED. The pending INSERT must satisfy both partial indexes.|
+|Accept|Read immutable offer reference, lock order then position then offer. UPDATE offers SET state='active' requires pending, fresh position and deadline > clock_timestamp(). The wall clock is sampled after waits. An already active or done winning ID returns the current order.|
+|Cancel, pickup and delivery|Order FOR UPDATE serializes the transition. Pickup retains the claim. Terminal updates target only this order’s pending or active row. No inverse job lock is taken. Obsolete jobs disappear on their next tick.|
+
+Local supply now excludes previously attempted riders in the same wave. Pressure omits terminal, assigned and exhausted jobs. When supply looks sufficient but locks or a concurrent reservation eliminate the last local candidate, the search tries the cap once before increasing the wave. Nearest means nearest fresh, eligible, lockable rider at selection time. A busy closer position can lose this attempt. Missing supply can take up to 30 seconds plus worker scheduling to recover. Repeated misses increase that delay even when a slot frees early. Occupancy is reconstructed in event sequence order. For conflicting claims the database forces the releasing transaction to finish first.
+
+## Tracking and evidence
+
+The events table doubles as a transactional change log. An AFTER INSERT trigger sends an order ID at commit. Position writes notify active orders directly. Location history is not retained. Each API process uses one separate LISTEN connection and one asyncio.Event per reader. Repeated wakes coalesce. The half-second reconciliation read handles missed signals and staleness. Reconnect returns current state without replaying every transition. A stalled send retains one frame and wake bit. Heartbeat comments appear during idle periods. Frame IDs hash content, changed marks the status timestamp and seen is server receipt time.
+
+read_snapshot uses a single statement. route and evidence run under short repeatable-read transactions, released before external I/O. Delay precedence follows stale location, unassigned READY with a latest empty search or recent expiry, then ACCEPTED for over 15 minutes. States are mutually exclusive. A prior expiry after assignment is historical. Only the latest 12 events inform support. An unknown cause stays unknown. The router sends the question to the provider only when enabled. Do not include credentials or personal details. selected_tools lists executed projections of authorized facts and requested_tools records valid model requests. A missing required projection is added locally. Provider failure uses fallback.
+
+The sphere has radius 6,378,168 m. Travel uses 5 m/s, plus 60 seconds before pickup. The second compatible stop adds the first leg, inter-stop leg and 30 seconds for handoff. Snapshot queries cost roughly 200 reads/s at 100 idle readers, plus notifications. At 1,000 readers that suggests 2,000 reads/s before movement. Watch pool_wait_ms and pool_available per process. Test shared snapshot caching for subscribers to the same order before adding another service. 50,000/day averages 0.58 orders/s. Eval schedules 2.5/s. A hypothetical 10x daily-average peak is 5.79/s. Neither is a measured production ceiling.
+
+## Recovery runbook
+
+The operator retaining the evaluation account should watch health, oldest_due_seconds, failed_jobs, inconsistent_claims, stale and pool wait through 31 Jan 2027 IST. Confirm external alert delivery separately. ops/monitor.sql records samples only. On 503 check connectivity and heartbeat before changing jobs. Inspect failures and offer history privately. Correct the cause, then bind the affected ID in a trusted SQL client. Lock job before order and verify READY, unassigned and still exhausted. Use a single transaction. Never delete reservations to clear a backlog.
+
+~~~sql
+BEGIN;
+SELECT * FROM jobs WHERE o = :'order_id' FOR UPDATE;
+SELECT status,rider FROM orders WHERE id = :'order_id' FOR UPDATE;
+UPDATE jobs j SET failures=0,due=clock_timestamp()
+WHERE o=:'order_id' AND failures>=5 AND EXISTS
+ (SELECT FROM orders WHERE id=j.o AND status='READY' AND rider IS NULL);
+COMMIT;
+~~~
+
+Verify exactly one affected row, the next attempt, health and audit. Take a database backup and retain the previous image before upgrade. Migration errors abort db.migrate and block startup via Compose dependencies or serve.main. Roll back API and workers together to the prior compatible image with the same volume. Migration 003 keeps the old columns. If data repair is required, halt writes, restore the pre-upgrade backup to a separate database and reconcile payments and jobs before switching. Never discard the original volume. Retest health, smoke and tracking on the authorized origin.

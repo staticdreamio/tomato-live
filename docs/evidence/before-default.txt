@@ -1,0 +1,16 @@
+{
+  "created": 200,
+  "offered": 200,
+  "accepted": 200,
+  "expired_accepts": 0,
+  "completed": 200,
+  "unresolved": 0,
+  "peak": 2,
+  "elapsed": 42.660007300029974,
+  "observed_seconds": {
+    "50": 0.6144656999967992,
+    "95": 1.3884667999809608,
+    "99": 2.0323808999964967
+  }
+}
+History verified 200 winners, peak reservations 2 remaining 0

@@ -1,0 +1,127 @@
+select * from jobs where due<=clock_timestamp() and failures<5 order by due,o limit 1 for update skip locked
+Limit  (cost=0.35..0.61 rows=1 width=26) (actual time=0.041..0.042 rows=1 loops=1)
+  Buffers: shared hit=3
+  ->  LockRows  (cost=0.35..25.40 rows=100 width=26) (actual time=0.040..0.041 rows=1 loops=1)
+        Buffers: shared hit=3
+        ->  Incremental Sort  (cost=0.35..24.40 rows=100 width=26) (actual time=0.035..0.036 rows=1 loops=1)
+              Sort Key: due, o
+              Presorted Key: due
+              Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 26kB  Peak Memory: 26kB
+              Buffers: shared hit=2
+              ->  Index Scan using due_jobs on jobs  (cost=0.15..19.90 rows=100 width=26) (actual time=0.010..0.016 rows=33 loops=1)
+                    Filter: ((failures < 5) AND (due <= clock_timestamp()))
+                    Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=36
+Planning Time: 1.720 ms
+Execution Time: 0.061 ms
+select count(*) as waiting from jobs j join orders a on a.id=j.o join actors s on s.id=a.s
+ where j.due<=clock_timestamp() and j.failures<5 and a.status='READY' and a.rider is null and earth_distance(ll_to_earth(s.lat,s.lng),%s::earth)<=%s
+Aggregate  (cost=20.01..20.02 rows=1 width=8) (actual time=0.541..0.542 rows=1 loops=1)
+  Buffers: shared hit=7
+  ->  Nested Loop  (cost=8.65..19.93 rows=33 width=0) (actual time=0.330..0.525 rows=300 loops=1)
+        Buffers: shared hit=7
+        ->  Hash Join  (cost=8.50..16.05 rows=100 width=2) (actual time=0.091..0.204 rows=300 loops=1)
+              Hash Cond: (a.id = j.o)
+              Buffers: shared hit=5
+              ->  Seq Scan on orders a  (cost=0.00..6.75 rows=300 width=6) (actual time=0.010..0.069 rows=300 loops=1)
+                    Filter: ((rider IS NULL) AND (status = 'READY'::text))
+                    Buffers: shared hit=3
+              ->  Hash  (cost=7.25..7.25 rows=100 width=4) (actual time=0.072..0.072 rows=300 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 19kB
+                    Buffers: shared hit=2
+                    ->  Seq Scan on jobs j  (cost=0.00..7.25 rows=100 width=4) (actual time=0.006..0.042 rows=300 loops=1)
+                          Filter: ((failures < 5) AND (due <= clock_timestamp()))
+                          Buffers: shared hit=2
+        ->  Memoize  (cost=0.15..0.72 rows=1 width=3) (actual time=0.001..0.001 rows=1 loops=300)
+              Cache Key: a.s
+              Cache Mode: logical
+              Hits: 299  Misses: 1  Evictions: 0  Overflows: 0  Memory Usage: 1kB
+              Buffers: shared hit=2
+              ->  Index Scan using actors_pkey on actors s  (cost=0.14..0.71 rows=1 width=3) (actual time=0.224..0.224 rows=1 loops=1)
+                    Index Cond: (id = a.s)
+                    Filter: (sec_to_gc(cube_distance((ll_to_earth(lat, lng))::cube, '(6378168, 0, 0)'::cube)) <= '3000'::double precision)
+                    Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=59
+Planning Time: 0.581 ms
+Execution Time: 0.600 ms
+select count(*) as n from slots x join positions p using(r) where seen>clock_timestamp()-interval '60 seconds'
+ and not exists(select from offers where o=%s and r=x.r and wave=%s)
+ and earth_distance(ll_to_earth(lat,lng),%s::earth)<=%s and not exists
+ (select from offers f where f.r=x.r and f.n=x.n and state in ('pending','active'))
+Aggregate  (cost=73.76..73.77 rows=1 width=8) (actual time=0.879..0.880 rows=1 loops=1)
+  Buffers: shared hit=407
+  ->  Nested Loop Anti Join  (cost=53.66..73.70 rows=22 width=0) (actual time=0.680..0.870 rows=200 loops=1)
+        Buffers: shared hit=407
+        ->  Nested Loop Anti Join  (cost=53.54..65.43 rows=22 width=7) (actual time=0.670..0.753 rows=200 loops=1)
+              Join Filter: (offers.r = x.r)
+              Buffers: shared hit=7
+              ->  Hash Join  (cost=53.39..56.93 rows=22 width=7) (actual time=0.650..0.699 rows=200 loops=1)
+                    Hash Cond: (x.r = p.r)
+                    Buffers: shared hit=2
+                    ->  Seq Scan on slots x  (cost=0.00..3.00 rows=200 width=7) (actual time=0.010..0.020 rows=200 loops=1)
+                          Buffers: shared hit=1
+                    ->  Hash  (cost=53.25..53.25 rows=11 width=3) (actual time=0.632..0.633 rows=100 loops=1)
+                          Buckets: 1024  Batches: 1  Memory Usage: 12kB
+                          Buffers: shared hit=1
+                          ->  Seq Scan on positions p  (cost=0.00..53.25 rows=11 width=3) (actual time=0.182..0.618 rows=100 loops=1)
+                                Filter: ((seen > (clock_timestamp() - '00:01:00'::interval)) AND (sec_to_gc(cube_distance((ll_to_earth(lat, lng))::cube, '(6378168, 0, 0)'::cube)) <= '3000'::double precision))
+                                Buffers: shared hit=1
+              ->  Materialize  (cost=0.15..8.17 rows=1 width=32) (actual time=0.000..0.000 rows=0 loops=200)
+                    Buffers: shared hit=5
+                    ->  Index Scan using history on offers  (cost=0.15..8.17 rows=1 width=32) (actual time=0.018..0.018 rows=0 loops=1)
+                          Index Cond: ((o = 'o1'::text) AND (wave = '0'::smallint))
+                          Buffers: shared hit=5
+        ->  Index Only Scan using exclusive_slot on offers f  (cost=0.12..0.36 rows=1 width=36) (actual time=0.000..0.000 rows=0 loops=200)
+              Index Cond: ((r = x.r) AND (n = x.n))
+              Heap Fetches: 0
+              Buffers: shared hit=400
+Planning:
+  Buffers: shared hit=108
+Planning Time: 3.470 ms
+Execution Time: 0.927 ms
+select r, earth_distance(ll_to_earth(lat,lng),%s::earth) as meters
+              from positions p
+             where seen>clock_timestamp()-interval '60 seconds'
+               and ll_to_earth(lat,lng)<@earth_box(%s::earth,%s)
+               and earth_distance(ll_to_earth(lat,lng),%s::earth)<=%s
+               and r<>all(%s::text[])
+               and not exists(select from offers where o=%s and r=p.r and wave=%s)
+               and exists(select from slots x where x.r=p.r and not exists
+                   (select from offers f where f.r=x.r and f.n=x.n
+                    and state in ('pending','active')))
+             order by meters,r limit 1 for update of p skip locked
+Limit  (cost=26.53..26.55 rows=1 width=35) (actual time=1.777..1.778 rows=1 loops=1)
+  Buffers: shared hit=603
+  ->  LockRows  (cost=26.53..26.55 rows=1 width=35) (actual time=1.776..1.777 rows=1 loops=1)
+        Buffers: shared hit=603
+        ->  Sort  (cost=26.53..26.54 rows=1 width=35) (actual time=1.771..1.772 rows=1 loops=1)
+              Sort Key: (sec_to_gc(cube_distance((ll_to_earth(p.lat, p.lng))::cube, '(6378168, 0, 0)'::cube))), p.r
+              Sort Method: quicksort  Memory: 29kB
+              Buffers: shared hit=602
+              ->  Nested Loop Anti Join  (cost=0.56..26.52 rows=1 width=35) (actual time=0.468..1.736 rows=100 loops=1)
+                    Join Filter: (offers.r = p.r)
+                    Buffers: shared hit=602
+                    ->  Nested Loop Semi Join  (cost=0.41..17.84 rows=1 width=37) (actual time=0.299..1.047 rows=100 loops=1)
+                          Buffers: shared hit=402
+                          ->  Index Scan using geo on positions p  (cost=0.14..8.67 rows=1 width=25) (actual time=0.285..0.829 rows=100 loops=1)
+                                Index Cond: ((ll_to_earth(lat, lng))::cube <@ '(6372168.000221234, -5999.99977876665, -5999.99977876665),(6384167.999778766, 5999.99977876665, 5999.99977876665)'::cube)
+                                Filter: ((seen > (clock_timestamp() - '00:01:00'::interval)) AND (sec_to_gc(cube_distance((ll_to_earth(lat, lng))::cube, '(6378168, 0, 0)'::cube)) <= '6000'::double precision))
+                                Buffers: shared hit=2
+                          ->  Nested Loop Anti Join  (cost=0.27..9.16 rows=2 width=15) (actual time=0.002..0.002 rows=1 loops=100)
+                                Buffers: shared hit=400
+                                ->  Index Scan using slots_pkey on slots x  (cost=0.14..8.18 rows=2 width=13) (actual time=0.001..0.001 rows=1 loops=100)
+                                      Index Cond: (r = p.r)
+                                      Buffers: shared hit=200
+                                ->  Index Scan using exclusive_slot on offers f  (cost=0.12..0.37 rows=1 width=42) (actual time=0.000..0.000 rows=0 loops=100)
+                                      Index Cond: ((r = x.r) AND (n = x.n))
+                                      Filter: (state = ANY ('{pending,active}'::text[]))
+                                      Buffers: shared hit=200
+                    ->  Index Scan using history on offers  (cost=0.15..8.17 rows=1 width=38) (actual time=0.000..0.000 rows=0 loops=100)
+                          Index Cond: ((o = 'o1'::text) AND (wave = '0'::smallint))
+                          Buffers: shared hit=200
+Planning:
+  Buffers: shared hit=39
+Planning Time: 0.933 ms
+Execution Time: 2.035 ms

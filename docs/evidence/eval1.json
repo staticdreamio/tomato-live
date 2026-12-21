@@ -1,0 +1,53 @@
+{
+  "mode": "eval",
+  "seed": 42,
+  "created": 300,
+  "offered": 300,
+  "accepted": 300,
+  "expired_accepts": 0,
+  "completed": 300,
+  "unresolved": 0,
+  "peak": 2,
+  "elapsed": 122.82009230001131,
+  "drain": 3.1426110999891534,
+  "observed_seconds": {
+    "50": 0.5364495999529026,
+    "95": 1.6451077000238001,
+    "99": 2.027564899995923
+  },
+  "ping_seconds": {
+    "50": 5.770343900017906,
+    "95": 5.871883400017396,
+    "99": 6.237282200017944
+  },
+  "ping_intervals": 2094,
+  "audit": {
+    "events": {
+      "PLACED": 300,
+      "paid": 300,
+      "ACCEPTED": 300,
+      "READY": 300,
+      "offered": 300,
+      "peak": 2,
+      "assigned": 300,
+      "PICKED_UP": 300,
+      "DELIVERED": 300
+    },
+    "winners": 300,
+    "unique_offered": 300,
+    "unoffered": 0,
+    "server_seconds": {
+      "50": 0.04570603370666504,
+      "95": 0.09374499320983887,
+      "99": 0.10332608222961426
+    },
+    "remaining": 0,
+    "postgres": 170006,
+    "reassignment_seconds": {
+      "50": null,
+      "95": null,
+      "99": null
+    }
+  },
+  "base": "dbb7d46e4f95d763a7f63b6b9bae20d104aa38d5"
+}

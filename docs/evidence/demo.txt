@@ -1,0 +1,25 @@
+Parent dbb7d46 - isolated working tree
+Admin access denial only
+  0.35s riders A and B | expected [2, 2] | observed [2, 2]
+  0.38s identical retry | expected True | observed True
+  0.39s paid | expected True | observed True
+  0.39s replay | expected 409 | observed 409
+  0.40s transition | expected ACCEPTED | observed ACCEPTED
+  0.41s transition | expected READY | observed READY
+0.67s pending slot for A, deadline 2026-12-21T17:30:14.394194+05:30
+30.90s pending slot for B, deadline 2026-12-21T17:30:44.481704+05:30
+ 30.91s late A | expected 409 | observed 409
+ 30.92s A expiry count | expected 1 | observed 1
+expiry 2026-12-21T17:30:14.467708+05:30 OFFER_TIMEOUT
+ 30.93s winner matches offered rider | expected True | observed True
+ 30.94s initial frame | expected READY | observed READY
+ 30.96s movement | expected 11.202 | observed 11.202
+ETA seconds 973 to 216
+local ['get_order'] Order status is READY. Rider at 11.20200, 60.59900. Estimated seconds remaining 216.
+local ['get_order', 'get_delay', 'get_timeline'] Order status is READY. Rider at 11.20200, 60.59900. Estimated seconds remaining 216. No verified delay cause. Earlier offer expired at 2026-12-21 17:30:14.467708+05:30.
+ 30.99s transition | expected PICKED_UP | observed PICKED_UP
+ 31.00s picked up | expected PICKED_UP | observed PICKED_UP
+ 31.01s transition | expected DELIVERED | observed DELIVERED
+ 31.01s remaining stops for order | expected 0 | observed 0
+PASS
+History verified {"events": {"PLACED": 1, "paid": 1, "ACCEPTED": 1, "READY": 1, "offered": 2, "peak": 1, "expired": 1, "assigned": 1, "PICKED_UP": 1, "DELIVERED": 1}, "winners": 1, "unique_offered": 1, "unoffered": 0, "server_seconds": {"50": 0.17231202125549316, "95": 0.17231202125549316, "99": 0.17231202125549316}, "remaining": 0, "postgres": 170006, "reassignment_seconds": {"50": 0.08751, "95": 0.08751, "99": 0.08751}}

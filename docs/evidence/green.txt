@@ -1,0 +1,6 @@
+[('PLACED', Decimal('0.00'), None, None, None, None, None), ('paid', Decimal('0.02'), None, None, None, None, None), ('ACCEPTED', Decimal('0.02'), None, None, None, None, None), ('READY', Decimal('0.03'), None, None, None, None, None), ('offered', Decimal('0.40'), 'A', '3000.0', '0', '1', '1000.0002860698954')]
+[(0, Decimal('29.84'))]
+[('PLACED', Decimal('0.00'), None, None, None, None, None), ('paid', Decimal('0.02'), None, None, None, None, None), ('ACCEPTED', Decimal('0.02'), None, None, None, None, None), ('READY', Decimal('0.03'), None, None, None, None, None), ('offered', Decimal('0.40'), 'A', '3000.0', '0', '1', '1000.0002860698954'), ('expired', Decimal('30.48'), 'A', None, None, '1', None), ('offered', Decimal('30.49'), 'B', '6000.0', '0', '1', '4000.0011442816585')]
+[(0, Decimal('29.86'))]
+3 passed, 19 deselected in 32.72s
+History verified 1 winners, peak reservations 1 remaining 0

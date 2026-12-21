@@ -1,34 +1,77 @@
-# Verification record · 21 December 2026
+# Candidate tracker · 21 Dec 2026
 
-The [free Render preview](https://tomato-live-staticdreamio.onrender.com/docs) passed 14/14 documented operations over HTTPS using synthetic orders. The live check exercised signed payments, replay rejection, both protected admin endpoints, SSE location changes, support and delivery. The deployment uses the local support classifier. The preview database resets when the container is replaced.
+Windows, Python 3.13.2 in .venv, PostgreSQL 17.6 with contrib, two worker processes and one API. Parent dbb7d46. Repository visibility checked public. First local commit 830585f at 16:26 IST. History and old ZIP filename checks found no .env, private brief or log matches. Archive contents and unlock time are uncertified. Do not submit the old archive.
 
-Local test environment used Windows, Python 3.13, PostgreSQL 17.6, two independent dispatch workers and one Uvicorn process on loopback. Run `python local.py -m pytest -q` for the 19 endpoint and model tests. All workload measurements below are local. Hosted model calls remain unverified.
+[Rules](https://acciojob.com/aiopen/rules) give 26 Dec 23:59 IST and availability through 31 Jan. [Event](https://acciojob.com/aiopen) lists 21–27 Dec. Target 26 Dec 18:00 IST, about 120 hours from initial inspection. Weights, bonus interpretation, model, PostGIS, example signature, 600 characters and dashboard details remain provisional without authenticated fixtures. Preview image specifies PG15. No Docker or native PostGIS here.
 
-|Area|Evidence|Status|
+|Phase and priority|Implementation and check|Observed evidence and risk|
 |---|---|---|
-|M1 · 10|test_contract, test_tracking_support. JWT failures, role and ownership checks, OpenAPI.|Passed locally|
-|M2 · 15|test_idempotency_payment, test_surge_and_stale. Parallel create, cancellation versus pickup and out-of-order transitions.|Passed locally|
-|M3 · 10|test_offline_then_recovery. Exact freshness cutoff, new ping and reoffer. Simulated moving riders.|Passed locally|
-|M4 · 20|test_expiry, test_parallel_capacity_and_batch, test_capacity_constraint, test_rollback_and_recovery. Wall clock expiry, rollback and concurrent workers.|Passed locally|
-|M5 · 15|test_tracking_support. Real SSE connection, changed location and ETA, pickup and terminal state.|Passed locally|
-|M6 · 10|test_idempotency_payment. Whitespace tamper, clock skew, amount mismatch, concurrent replay.|Passed locally|
-|M7 · 10|test_support.py and live local HTTP questions. Local classifier, fabricated provider responses, invalid tools and timeout.|Local passed, external calls untested|
-|Engineering · 10|Versioned migrations, README, CI definition, Ruff, Docker files, audit and demo.|Native setup passed. Docker and hosted CI untested|
-|G1|Barrier-synchronized HTTP races and post-run database audit.|Passed locally|
-|G2|simulate.py with both presets.|Passed locally|
-|Batching|Two accepted orders share a rider, route stops 1 and 2 and adjusted ETA.|Passed locally|
-|Surge|4.45 km candidate selected when no capacity within 3 km. Candidate outside 6 km skipped.|Passed locally|
-|Rate limiting|Support endpoint returns 429 and Retry-After.|Passed locally|
+|0 P0 contract|verify_live.EXPECTED and test_live.test_demo via python local.py -m pytest -qs -k demo|14/14 locally including health in red.log. Independent documented checklist, no official fixture. Original suite 19 passed in 38.35s under .pg-baseline. Initial sandbox DNS and loopback failures resolved using isolated venv and authorized loopback.|
+|1 P0 dispatch|worker.dispatch, api.accept, test_cross_radius, test_position_lock_expiry, test_twenty_contentions|[Red](evidence/red.txt) A repeated at 32.27s. [Green](evidence/green.txt) B at 30.49s. After waiting past freshness acceptance returned 200 before fix, now 409. 20 contests passed. SKIP LOCKED can bypass nearest.|
+|2 P0 API|test_protected_matrix, test_independent_webhook, test_actor_limits|matrix.log 4 passed with contention and lock tests. green.log 3 passed after rejecting extra actor fields and boolean counts. Signed fixture built independently, organizer bytes unavailable.|
+|3 P0 tracking and support|api.read_snapshot, consistent, listen, 003.sql, support.answer, test_frame_lifecycle, test_route_boundaries and test_partial_selection|bounds.log 9 passed. Seven provider-selection regressions failed before the fix, 16 support cases passed after. Provider and proxy unverified.|
+|4 P0 safety and workload|audit.replay, simulate.main, scenarios.run, plans.py|See [plans](evidence/plans.txt) and workload results below. Passes on loopback only.|
+|5 P0 recovery and demo|local.py recovery, multiprocess_check.py, demo.py timeout, integration.yml|Native recovery and shared limits passed. [HTTP transcript](evidence/demo.txt). Read-only preview GET health, docs and openapi.json returned 200 with worker true. Docker, CI, staging and alert delivery unverified.|
+|6 P1 handoff|[Walkthrough](walkthrough.md), README, ARCHITECTURE|Scripts prepared. Human rehearsal, dashboard and submission pending.|
 
-## Workload results
+## Loopback workload comparison
 
-|Command after python local.py|Completed|Elapsed including drain|p50|p95|p99|Peak reservations per rider|Unresolved|
-|---|---:|---:|---:|---:|---:|---:|---:|
-|simulate.py|200/200|42.82 s|0.612 s|0.901 s|1.936 s|2|0|
-|simulate.py eval|300/300|123.44 s|0.527 s|1.878 s|2.114 s|2|0|
+|Preset|Delivered|Elapsed s|Observed p50 / p95 / p99 s|Server p95 s|Drain s|Ping median s|
+|---|---|---|---|---|---|---|
+|[before default](evidence/before-default.txt)|200|42.66|0.614 / 1.388 / 2.032|n/a|n/a|n/a|
+|[default1](evidence/default1.json)|200|42.70|0.587 / 1.860 / 2.121|0.094|2.806|5.770|
+|[default2](evidence/default2.json)|200|43.28|0.570 / 1.712 / 2.032|0.097|3.438|5.774|
+|[default3](evidence/default3.json)|200|43.65|0.622 / 1.714 / 2.072|0.095|3.819|5.759|
+|[before eval](evidence/before-eval.txt)|300|123.40|0.568 / 1.974 / 2.081|n/a|n/a|n/a|
+|[eval1](evidence/eval1.json)|300|122.82|0.536 / 1.645 / 2.028|0.094|3.143|5.770|
+|[eval2](evidence/eval2.json)|300|122.43|0.548 / 1.891 / 2.077|0.099|2.776|5.775|
+|[eval3](evidence/eval3.json)|300|122.23|0.540 / 1.805 / 2.114|0.096|2.580|5.769|
 
-Times measure from starting the READY request through observing the offer by polling. Both simulations used 100 moving riders and capacity two. The 300-order preset spreads creation over 120 seconds. The independent event audit found 300 unique winners and zero outstanding reservations. Both simulations used accelerated pickup and delivery. The smaller run preceded the last dispatch query optimization. These are project tests, not results from the organizer's hidden suite.
+Run the commands in [README](../README.md) with seed 42 and a distinct output name each time. No warm-up exclusion. Actors are provisioned before timing. Each run uses a fresh database, 100 riders, capacity two, 0.8 s local polling and 0.6 s per service transition. Default schedules over 40 s and eval over 120 s. The base field identifies the parent revision of the working tree. These are development measurements. Some isolated checks shared the same machine at the same time. Baseline used one shared random stream, candidate uses one per rider. Timing and exact rider paths can vary.
 
-## Rechecking the release
+Median / worst p95 across three runs was 1.714 / 1.860 s for default and 1.805 / 1.891 s for eval. All completed with peak two and no residual claims. Default regressed from 1.388 s. Server p95 stayed below 0.100 s in the candidate. Client observations include polling pauses during service, so the baseline without server timing cannot isolate a cause. No general speedup claim. [Independent movement](evidence/cadence.json) improved median ping interval to 5.000 s with 300 deliveries and 1.954 s observed p95. Compare against eval1–3. The default preserves the original polling loop.
 
-Repeat verify_live.py after changing environment variables or deploying new commits. Use a fresh set of actors after each cold start.
+Client latency starts before READY and stops at first offer observation. Server latency uses the first offered event timestamp minus READY, recorded within committed transactions, without measuring commit completion. Drain above is elapsed minus the last READY request start. Reassignment uses next offer creation minus prior deadline. Percentiles use sorted floor((n-1)p). Each healthy report has a matching .trace.json file. Run python audit.py docs/evidence/eval3.trace.json. The verifier compares historical events, slots, row states and expected winners. The synthetic corruption test rejects overlapping claims and empty expected workloads. Infrastructure drills without expected orders can have an empty database.
+
+|Dedicated run|Observation|Limit|
+|---|---|---|
+|[Fault](evidence/fault.json)|One timed-out offer, late 409, one owned worker restart, three reconnects, stale then fresh, one delivery. Reassignment 0.104 s.|One controlled journey. Separate crash test covers uncommitted claims.|
+|[Hotspot](evidence/hotspot.json)|Six orders shared a single slot. Last observed at 20.57 s. Distant control completed in 0.16 s.|Backoff creates tail delay. One control.|
+|[Fanout](evidence/fanout.json)|1/25/100 readers with p95 after acknowledgment of 0.002/0.027/0.084 s. Another order dispatched during each wave.|One movement per group. Monotonic client clock includes scheduling, and a frame could arrive before the HTTP acknowledgment. No public stress.|
+|[SQL](evidence/plans.txt)|Job, pressure, free supply and nearest took 0.061, 0.600, 0.927 and 2.035 ms respectively. GiST geo used.|Single synthetic all-local sample. No planner guarantee.|
+
+## Scorecard
+
+Local checks below use python local.py -m pytest -qs unless a script is named. See [suite extract](evidence/checks.txt). Live refers only to the pre-existing preview. No candidate deployment, remote writes, provider spending, CI run or submission occurred. Weights are planning assumptions.
+
+|Area|Local result and check|Live evidence and residual risk|
+|---|---|---|
+|M1 10|Pass test_demo, test_protected_matrix, test_actor_limits|Docs and schema 200. Organizer fixture missing.|
+|M2 15|Pass test_idempotency_payment, test_twenty_contentions|Remote transitions untested. No refund workflow.|
+|M3 10|Pass test_locked_nearest, test_coordinate_validation, test_position_lock_expiry|Remote untested. earthdistance retained pending PostGIS clarification.|
+|M4 20|Pass test_cross_radius, test_killed_claim, test_backoff_ceiling|Remote untested. Lock contention can skip nearest.|
+|M5 15|Pass test_frame_lifecycle, test_tracking_support and fanout|Proxy buffering and stalled mobile reader unverified.|
+|M6 10|Pass test_independent_webhook, test_payment_and_rate_boundaries|No official raw fixture or candidate HTTPS payment.|
+|M7 10|Partial test_partial_selection, test_tools, test_admin_reasons|Blocked hosted path. Project provider disabled. Confirm endpoint, approved quota and model before sending questions.|
+|Engineering 10|Partial recovery, multiprocess_check.py and Ruff|Health 200 only. CI, Docker PG15, persistent host and alerting open.|
+|G1|Local pass test_twenty_contentions, test_parallel_capacity_and_batch, test_history_rejects_corruption|Remote untested. Repeated races cover a subset of interleavings.|
+|G2|Local pass six reports and trace replays above|No public load. Accelerated service only.|
+|Batching|Pass test_route_boundaries and test_parallel_capacity_and_batch|Remote untested. Two-stop recommendation only.|
+|Surge|Pass test_cross_radius and test_surge_and_stale|Remote untested. Fallback cap policy provisional.|
+|Rate limiting|Pass multiprocess_check.py, test_tracking_support|Remote untested. Shared SQL required across processes.|
+
+## Release decision
+
+Hold the existing deployment. Inspect provider and hosting settings privately. Verify the active workflow, Compose with two workers, upgrade and persisted restart on staging. Check a clean mobile browser, cold start, buffering, support mode and alerts. On a dedicated HTTPS origin with matching BASE_URL, ADMIN_TOKEN and WEBHOOK_SECRET use python verify_live.py followed by python demo.py timeout. A random demo longitude reduces collisions but cannot guarantee isolation on a shared instance. Keep a named monitoring owner through January. Rehearsal and dashboard confirmation remain human tasks. The three-line draft is 250 characters including two LF separators.
+
+## File map and outstanding checks
+
+- Phase 0 and 1. local.py isolates ports and services. verify_live.py pins the route checklist. worker.py and 003.sql protect wave selection and capacity. test_live.py covers contention, rollback and time boundaries.
+- Phase 2 and 3. api.py checks lock-time freshness, errors, consistent reads, SSE and metrics. support.py and test_support.py cover constrained model choices and fallback. multiprocess_check.py exercises two APIs.
+- Phase 4. simulate.py, scenarios.py, plans.py and audit.py produce the evidence above. Full logs remain private. Only synthetic trace fields are exported.
+- Phase 5 and 6. demo.py, the active integration workflow, README, architecture and walkthrough cover the release path. serve.py has formatting only.
+
+Fresh copy without .env, using the pinned venv, passed 49 tests in 122.43 s including 14/14 operations. History ended with zero live claims. Ruff check passed. The existing preview rendered the Swagger operation list at 390 × 844 and opened an empty bearer dialog. No credential was entered.
+
+Further checks still open include exhaustive transition permutations, exact spherical radius ties, all race permutations repeated 20 times, forced notification listener loss, sustained slow-reader memory, hosted intent accuracy, per-operation error histograms and pool peaks. The demo executes in about 31 seconds locally. Use the remaining time for narration. The fault and fanout samples do not establish long-run reliability.
+Implementation commit 6f6b7c2 matches the Python and SQL files in the successful fresh-copy test. Workload reports were captured during development on parent dbb7d46 before committing.

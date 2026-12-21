@@ -6,6 +6,30 @@ The free demo can take about a minute to wake up. Create fresh test actors for e
 
 Food delivery dispatch API with atomic offer reservations, live customer tracking, signed mock payments and evidence-based support. The entry page opens Swagger. Start with the timeout demo to see a late rider rejected after the offer moves on.
 
+## First minute
+
+With Python 3.13 and PostgreSQL 17 contrib installed and on PATH, run these commands from the repository root. The launcher generates its own secrets. No account or .env is needed.
+
+~~~sh
+python -m venv .venv
+# POSIX
+. .venv/bin/activate
+# On Windows PowerShell use .\.venv\Scripts\Activate.ps1 instead
+python -m pip install -r requirements.txt
+python local.py demo.py timeout
+~~~
+
+Allow one real 30-second deadline. The transcript names A and B, checks the replay, catches A's late 409, shows a new ETA and verifies delivery. [Example output](docs/evidence/demo.txt) - [Defect before](docs/evidence/red.txt) - [After](docs/evidence/green.txt). The preview may run older code. Use the local launcher for reproducible evidence.
+
+|Check|Command|
+|---|---|
+|Contract and cross-radius expiry|python local.py -m pytest -qs -k "demo or cross_radius"|
+|Full suite|python local.py -m pytest -q|
+|Batching and surge controls|python local.py -m pytest -q -k "route_boundaries or surge_and_stale"|
+|Shared rate limits, disabled evaluation and cross-process tracking|python local.py multiprocess_check.py|
+|Native upgrade and outage drill|python local.py recovery|
+|Plans on 100 riders and 300 jobs|python local.py plans.py|
+
 ## Run against an isolated database
 
 Use Python 3.13 and PostgreSQL 17 with cube and earthdistance (contrib). Put initdb and pg_ctl on PATH. Run as a regular user. Install the pinned direct dependencies inside a virtual environment.
@@ -18,13 +42,13 @@ python local.py simulate.py
 python local.py simulate.py eval
 ```
 
-The launcher creates a fresh database per run, starts two workers and Uvicorn on loopback port 8765, runs the requested Python command, audits reservations and stops the services. Run commands sequentially. It retains data under .pg for debugging. Use only on a private development machine because the test cluster trusts loopback connections on port 55432. The default simulator creates 200 orders. The eval preset schedules 300 across 120 seconds. Both use 100 riders and five-second target ping intervals. They use real HTTP and a local mock payment sender.
+The launcher creates a fresh database per run, starts two workers and Uvicorn on loopback port 8765, runs the requested Python command, audits reservations and stops the services. Run commands sequentially. It retains data under .pg-test-55432 for debugging. Use only on a private development machine because the test cluster trusts loopback connections on port 55432. The default simulator creates 200 orders. The eval preset schedules 300 across 120 seconds. Both use 100 riders and five-second target ping intervals. They use real HTTP and a local mock payment sender.
 
 ## Free evaluation instance
 
 The Dockerfile's preview stage launches the API and worker together on PORT. For persistent storage, provide DATABASE_URL pointing to a PostgreSQL service with cube and earthdistance. Alternatively, setting DISPOSABLE_PREVIEW=1 without DATABASE_URL starts a private socket-only PostgreSQL instance inside the container. This preview loses state on instance replacement or spin-down. Use synthetic test data only. Render's free tier can sleep after inactivity, so allow for cold starts. Set JWT_SECRET, WEBHOOK_SECRET and ENABLE_EVAL on the host. Never put actual secrets into source control.
 
-To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment and run `python demo.py`. Set ADMIN_TOKEN for authenticated checks of both admin endpoints. The demo checks the documentation, health, payment replay, every customer and rider operation, a live SSE location update and both support questions. Run `python verify_live.py` with these settings to enforce complete OpenAPI coverage against an HTTPS origin you control. A sample CI workflow is included in docs/integration.yml.example.
+To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment and run `python demo.py`. Set ADMIN_TOKEN for authenticated checks of both admin endpoints. The demo checks the documentation, health, payment replay, every customer and rider operation, a live SSE location update and both support questions. Run `python verify_live.py` with these settings to enforce complete OpenAPI coverage against an HTTPS origin you control. The active workflow is [.github/workflows/integration.yml](.github/workflows/integration.yml).
 
 ## Persistent deployment
 
@@ -32,7 +56,7 @@ To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment
 2. Run `docker compose up --build -d --scale worker=2`. The migration service runs numbered SQL files once under an advisory lock. Open http://localhost:8765/docs and check /health. A 503 means the worker heartbeat is stale or a job exhausted retries.
 3. From the host, run `python demo.py` with matching .env. Use an idle instance for `python demo.py timeout`. For native deployment set DATABASE_URL, run `python db.py`, and start `python worker.py` and `uvicorn api:app --port 8765` in separate processes.
 4. For public evaluation use an isolated database, HTTPS, a persistent volume and an always-on host. Expose only the reverse proxy. Disable proxy buffering and caching of /track and allow long reads. Enable ENABLE_EVAL=1 during judging only. This hook issues real test tokens and accepts synthetic actors without a login. Keep real users and payment data out. Disable the hook after judging.
-5. Set BASE_URL to your live origin and repeat demo.py, test /docs and SSE incognito, check worker logs and run the simulator only on your authorized instance. Keep the link up through 31 January 2027. Never publish .env or local logs.
+5. Set BASE_URL to your live origin and repeat demo.py, test /docs and SSE incognito, check worker logs and keep load tests on disposable local infrastructure. Keep the link up through 31 January 2027. Never publish .env or local logs.
 
 ## Evaluator quick start
 
@@ -64,6 +88,21 @@ Use the returned customer token, restaurant ID and order ID for CUSTOMER, SHOP a
 |GET /admin/delays and /admin/metrics|Admin only. Delay summary covers up to 100 oldest open orders.|
 
 Errors have error.code, message, details and request_id inside the error object. Limits default to 1,200 requests per actor per minute, 20 support queries per actor and 60 actor batches per peer. A 429 includes Retry-After.
+
+## Reproduce measurements
+
+~~~sh
+python local.py simulate.py default --seed 42 --output default.json
+python audit.py default.trace.json
+python local.py simulate.py eval --seed 42 --output eval.json
+python audit.py eval.trace.json
+python local.py simulate.py eval --seed 42 --independent --output cadence.json
+python local.py simulate.py fault --output fault.json
+python local.py simulate.py hotspot --output hotspot.json
+python local.py simulate.py fanout --output fanout.json
+~~~
+
+Run sequentially. The optional independent scheduler keeps pings separate from simulated service. The fault preset restarts one launcher-owned worker. Only healthy workloads export a full replay trace. These contain synthetic IDs, event times, distances and slot numbers. Use ordinary Python with assertions enabled. [Results and limitations](docs/coverage.md).
 
 ## Support configuration
 

@@ -1,0 +1,45 @@
+{
+  "mode": "fault",
+  "elapsed": 66.01240389997838,
+  "result": {
+    "injected": [
+      "worker restart",
+      "late accept",
+      "silent rider",
+      "reconnect"
+    ],
+    "worker_restarts": 1,
+    "late_409": 1,
+    "stale_recovered": 1,
+    "reconnections": 3
+  },
+  "audit": {
+    "events": {
+      "PLACED": 1,
+      "paid": 1,
+      "ACCEPTED": 1,
+      "READY": 1,
+      "offered": 2,
+      "peak": 1,
+      "expired": 1,
+      "assigned": 1,
+      "PICKED_UP": 1,
+      "DELIVERED": 1
+    },
+    "winners": 1,
+    "unique_offered": 1,
+    "unoffered": 0,
+    "server_seconds": {
+      "50": 0.5105350017547607,
+      "95": 0.5105350017547607,
+      "99": 0.5105350017547607
+    },
+    "remaining": 0,
+    "postgres": 170006,
+    "reassignment_seconds": {
+      "50": 0.104061,
+      "95": 0.104061,
+      "99": 0.104061
+    }
+  }
+}
