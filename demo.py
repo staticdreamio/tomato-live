@@ -40,7 +40,12 @@ def demo():
         x = post(
             "eval/actors",
             data=dict(
-                riders=2, customers=1, restaurants=1, near=point, rider_capacity=2
+                riders=2,
+                customers=1,
+                restaurants=1,
+                near=point,
+                rider_capacity=2,
+                isolated=True,
             ),
         )
         customer = x["customers"][0]

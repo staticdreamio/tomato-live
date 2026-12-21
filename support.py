@@ -30,8 +30,14 @@ def local_tools(question):
         )
 
     calls = ["get_order"]
-    if score("delay") > score("track") or set(features).intersection(
-        {"late", "delay", "delayed", "overdue"}
+    delay_phrase = re.search(
+        r"\b(hold[ -]?up|holding (?:up|things up)|reason for (?:the |my )?wait|what.s the wait|taking forever|taking so long|why (?:am i |are we )?still waiting)\b",
+        question.lower(),
+    )
+    if (
+        delay_phrase
+        or score("delay") > score("track")
+        or set(features).intersection({"late", "delay", "delayed", "overdue"})
     ):
         calls.extend(["get_delay", "get_timeline"])
     return calls

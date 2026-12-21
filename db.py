@@ -15,6 +15,9 @@ def configure(conn):
     if os.getenv("TOMATO_SCHEMA") == "private":
         conn.execute("set search_path to tomato, extensions, pg_catalog")
         conn.commit()
+    elif os.getenv("TOMATO_SCHEMA") == "tomato_live_web":
+        conn.execute("set search_path to tomato_live_web, extensions, pg_catalog")
+        conn.commit()
 
 
 pool = ConnectionPool(

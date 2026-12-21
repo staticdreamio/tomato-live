@@ -682,7 +682,7 @@ def test_backoff_ceiling():
         pytest.fail("no capped retry")
     start = time.monotonic()
     ping(r, p).raise_for_status()
-    assert wait(r, seconds=33)[0]["order_id"] == o["id"]
+    assert wait(r, seconds=4)[0]["order_id"] == o["id"]
     print("backoff recovery seconds", time.monotonic() - start)
     move(o, s, "CANCELLED").raise_for_status()
 
@@ -798,3 +798,123 @@ def test_actor_maximum():
     )
     assert len({a["id"] for group in x.values() for a in group}) == 1500
     assert len(x["riders"]) == 500 and not offers(x["riders"][-1])
+
+
+def test_browser_sessions():
+    def session():
+        data = http.post(origin + "/demo/session").raise_for_status().json()
+        return (
+            data["customers"][0],
+            data["restaurants"][0],
+            data["riders"],
+            data["dropoff"],
+        )
+
+    c, s, riders, point = session()
+    b, t, other, _ = session()
+    p, shop, regular, _, (city,) = fixture(19, 1, 1)
+    ping(city, dict(lat=19.06, lng=72.833)).raise_for_status()
+    assert create(c, t, point).status_code == 404
+    assert create(regular, s, point).status_code == 404
+    outside = create(regular, shop, p).json()
+    assert (
+        http.post(
+            origin + "/demo/orders/" + outside["id"] + "/pay", headers=auth(regular)
+        ).status_code
+        == 403
+    )
+    for customer, restaurant, pool in [(c, s, riders), (b, t, other)]:
+        meal = create(customer, restaurant, point).json()
+        url = origin + "/demo/orders/" + meal["id"]
+        foreign = b if customer == c else c
+        assert http.post(url + "/pay", headers=auth(foreign)).status_code == 403
+        assert http.get(url + "/events", headers=auth(foreign)).status_code == 403
+        assert http.post(url + "/pay", headers=auth(customer)).json() == {"paid": True}
+        assert http.post(url + "/pay", headers=auth(customer)).status_code == 409
+        for state in ["ACCEPTED", "READY"]:
+            move(meal, restaurant, state).raise_for_status()
+        f = wait(pool[0])[0]
+        assert f["order_id"] == meal["id"] and not offers(city)
+        accept(pool[0], f).raise_for_status()
+        for state in ["PICKED_UP", "DELIVERED"]:
+            move(meal, pool[0], state).raise_for_status()
+        rows = http.get(url + "/events", headers=auth(customer)).json()["events"]
+        assert [e["kind"] for e in rows] == [
+            "PLACED",
+            "paid",
+            "ACCEPTED",
+            "READY",
+            "offered",
+            "assigned",
+            "PICKED_UP",
+            "DELIVERED",
+        ]
+        assert {e["detail"]["offer_id"] for e in rows if "offer_id" in e["detail"]} == {
+            f["offer_id"]
+        }
+
+
+def test_cancelled_exhaustion():
+    p, s, c, _, _ = fixture(66, 0)
+    meal = ready(c, s, p)
+    sql("update jobs set failures=5,due=now() where o=%s returning o", meal["id"])
+    assert http.get(origin + "/health").status_code == 503
+    move(meal, s, "CANCELLED").raise_for_status()
+    assert http.get(origin + "/health").status_code == 200
+    for _ in range(40):
+        if not sql("select 1 from jobs where o=%s", meal["id"]):
+            break
+        time.sleep(0.1)
+    assert sql(
+        "select kind from events where o=%s order by seq desc limit 1", meal["id"]
+    ) == [("obsolete_job",)]
+
+
+def test_review_contract():
+    p, s, c, _, (r,) = fixture(67)
+    for k in ["lat", "lng"]:
+        assert ping(r, p | {k: True}).status_code == 422
+    create(c, s, p, "same").raise_for_status()
+    assert create(c, {"id": "missing"}, p, "same").status_code == 409
+    orders = []
+    for lat in [67.01, 66.99]:
+        meal = ready(c, s, dict(lat=lat, lng=12))
+        orders.append(meal)
+        accept(r, wait(r)[0]).raise_for_status()
+    stops = http.get(path(r) + "/route", headers=auth(r)).json()["stops"]
+    assert [(v["stop"], v["batch_stop"]) for v in stops] == [(1, None), (2, None)]
+    for meal in orders:
+        move(meal, s, "CANCELLED").raise_for_status()
+
+
+def test_strict_audit():
+    from audit import replay
+
+    rows = [
+        ("o", k, {}, i) for i, k in enumerate(["PLACED", "paid", "ACCEPTED", "READY"])
+    ]
+    rows.extend(
+        [
+            ("o", "offered", dict(r="r", slot=1), 4),
+            ("o", "expired", dict(r="r", slot=1), 34),
+            ("o", "CANCELLED", {}, 35),
+        ]
+    )
+    args = dict(
+        caps={"r": 1},
+        orders={"o": ["CANCELLED", None]},
+        claims=[("o", "r", 1, "expired")],
+    )
+    replay(rows, **args)
+    with pytest.raises(AssertionError):
+        replay(rows, **(args | dict(claims=[("o", "r", 1, "cancelled")])))
+    rows[5:] = [
+        ("o", "assigned", dict(r="r"), 6),
+        ("o", "PICKED_UP", {}, 7),
+        ("o", "DELIVERED", {}, 8),
+    ]
+    args.update(orders={"o": ["DELIVERED", "r"]}, claims=[("o", "r", 1, "done")])
+    replay(rows, **args)
+    for missing in ["paid", "PICKED_UP"]:
+        with pytest.raises(AssertionError):
+            replay([row for row in rows if row[1] != missing], **args)

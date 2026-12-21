@@ -17,46 +17,92 @@ def percentiles(values):
     }
 
 
-def replay(rows, caps, orders, claims, expected=None):
+def replay(rows, caps, orders, claims, expected=None, receipts=None):
+    """Replay lifecycle and occupancy in event sequence order.
+
+    Old exported traces have four-field claims and no receipt IDs. New
+    traces carry immutable offer IDs, one payment row and a paid flag.
+    """
+    if not __debug__:
+        raise RuntimeError("Audit requires Python assertions. Remove -O.")
     slots, held, winners, ready, first, last = {}, {}, {}, {}, {}, {}
+    paid = set()
+    identified = receipts is not None
     actual = []
+    ids = set()
     counts = Counter()
     for o, k, data, t in rows:
+        state = last.get(o)
         counts[k] += 1
-        if k == "READY":
-            assert o not in ready
-            ready[o] = t
-        if k == "offered":
+        if k == "PLACED":
+            assert state is None
+            last[o] = k
+        elif k == "paid":
+            assert state == "PLACED" and o not in paid
+            paid.add(o)
+        elif k in ("ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"):
+            assert data.get("previous", state) == state
+            if k == "CANCELLED":
+                assert state in ("PLACED", "ACCEPTED", "READY")
+            else:
+                assert (
+                    o in paid
+                    and state
+                    == {
+                        "ACCEPTED": "PLACED",
+                        "READY": "ACCEPTED",
+                        "PICKED_UP": "READY",
+                        "DELIVERED": "PICKED_UP",
+                    }[k]
+                )
+            if k in ("PICKED_UP", "DELIVERED"):
+                assert o in winners and o in held
+            if k == "READY":
+                ready[o] = t
+            last[o] = k
+        elif k == "offered":
+            assert state == "READY" and o not in held and o not in winners
             pair = data["r"], data["slot"]
-            assert pair not in slots and o not in held and o not in winners
-            assert 1 <= pair[1] <= caps[pair[0]]
+            assert pair not in slots and 1 <= pair[1] <= caps[pair[0]]
+            offer_id = data.get("offer_id")
+            if identified:
+                assert offer_id and offer_id not in ids
+                ids.add(offer_id)
+            held[o] = (pair, offer_id)
             slots[pair] = o
-            held[o] = pair
-            actual.append([o, *pair])
             first.setdefault(o, t - ready[o])
             counts["peak"] = max(counts["peak"], sum(r == pair[0] for r, n in slots))
         elif k == "assigned":
-            assert o not in winners and held[o][0] == data["r"]
+            assert state == "READY" and o in held and o not in winners
+            assert held[o][0][0] == data["r"] and held[o][1] == data.get("offer_id")
             winners[o] = data["r"]
-        elif k in ("expired", "CANCELLED", "DELIVERED"):
-            if k == "expired":
-                assert o not in winners and held[o] == (data["r"], data["slot"])
-            if k == "DELIVERED":
-                assert o in winners and o in held
-            if o in held:
-                assert slots.pop(held.pop(o)) == o
-        if k in ("PLACED", "ACCEPTED", "READY", "PICKED_UP", "CANCELLED", "DELIVERED"):
-            last[o] = k
+        elif k == "expired":
+            assert state == "READY" and o not in winners and o in held
+            assert held[o][0] == (data["r"], data["slot"])
+        elif k == "no_candidate":
+            assert state == "READY" and o not in held
+        else:
+            assert k == "obsolete_job" and (state == "CANCELLED" or o in winners)
+        if k in ("expired", "DELIVERED", "CANCELLED"):
+            if o not in held:
+                assert k == "CANCELLED" and data.get("offer_id") is None
+                continue
+            pair, offer_id = held.pop(o)
+            assert offer_id == data.get("offer_id") and slots.pop(pair) == o
+            release = {
+                "expired": "expired",
+                "DELIVERED": "done",
+                "CANCELLED": "cancelled",
+            }[k]
+            actual.append([o, *pair, release] + ([offer_id] if identified else []))
     assert not held and not slots
-    assert sorted(actual) == sorted([o, r, n] for o, r, n, state in claims)
-    assert all(state in ("done", "cancelled", "expired") for *_, state in claims)
-    assert {o: r for o, r, n, state in claims if state == "done"} == {
-        o: r for o, r in winners.items() if last[o] == "DELIVERED"
-    }
+    assert sorted(actual) == sorted(list(row) for row in claims)
     assert orders == {o: [state, winners.get(o)] for o, state in last.items()}
+    if identified:
+        assert sorted(paid) == sorted(receipts["events"]) == sorted(receipts["flags"])
     if expected is not None:
         assert expected and expected == winners and set(expected) == set(orders)
-        assert counts["DELIVERED"] == len(expected)
+        assert all(state == "DELIVERED" for state in last.values())
     return dict(
         events=dict(counts),
         winners=len(winners),
@@ -78,7 +124,11 @@ def verify(expected=None, output=None):
             orders={
                 o: [s, r] for o, s, r in d.execute("select id,status,rider from orders")
             },
-            claims=d.execute("select o,r,n,state from offers").fetchall(),
+            claims=d.execute("select o,r,n,state,id from offers").fetchall(),
+            receipts=dict(
+                events=[o for (o,) in d.execute("select o from payments")],
+                flags=[o for (o,) in d.execute("select id from orders where paid")],
+            ),
             expected=expected,
         )
         report = replay(**trace)

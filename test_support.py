@@ -111,3 +111,11 @@ def test_partial_selection(selection, monkeypatch):
     assert result["mode"] == ("model" if "get_order" in selection else "fallback")
     assert result["reason"] == "UNKNOWN" and "12:00" in result["answer"]
     assert result["selected_tools"] == ["get_order", "get_delay", "get_timeline"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    ["What is holding up my food?", "Any reason for the wait?", "What is the holdup?"],
+)
+def test_review_delay(q):
+    assert local_tools(q) == ["get_order", "get_delay", "get_timeline"]

@@ -18,7 +18,9 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, Request, Depends, Header, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from fastapi.responses import JSONResponse, StreamingResponse, RedirectResponse
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from starlette.exceptions import HTTPException as StarError
 from pydantic import BaseModel, Field, ValidationError
 import jwt
@@ -207,9 +209,13 @@ def rider(a, id):
     allow(a["role"] == "rider" and a["sub"] == id)
 
 
+WEB = Path(__file__).resolve().parent / "web"
+app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+
 @app.get("/", include_in_schema=False)
 def root():
-    return RedirectResponse("/docs")
+    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/health")
@@ -217,13 +223,13 @@ def health():
     with pool.connection() as d:
         row = one(
             d,
-            "select exists(select from heartbeat where seen>now()-interval '10 seconds') as worker,(select count(*) from jobs where failures>=5) as failed_jobs",
+            "select exists(select from heartbeat where seen>now()-interval '10 seconds') as worker,(select count(*) from jobs j join orders o on j.o=o.id where failures>=5 and o.status='READY' and o.rider is null) as failed_jobs",
         )
         check(row["worker"] and not row["failed_jobs"], 503, "Worker unhealthy")
         return row
 
 
-class Point(BaseModel):
+class Point(BaseModel, strict=True):
     lat: float = Field(ge=-90, le=90)
     lng: float = Field(ge=-180, le=180)
 
@@ -234,12 +240,17 @@ class Actors(BaseModel, extra="forbid", strict=True):
     customers: int = Field(ge=0, le=500)
     near: Point = Field(examples=[{"lat": 19.076, "lng": 72.8777}])
     rider_capacity: int = Field(default=2, ge=1, le=20)
+    isolated: bool = False
 
 
 @app.post("/api/eval/actors")
 def actors(x: Actors, request: Request):
     check(os.getenv("ENABLE_EVAL") == "1", 404, "Disabled")
     throttle("eval:" + request.client.host, 60)
+    return provision(x, "eval-" + uid() if x.isolated else "")
+
+
+def provision(x, group="", positions=None):
     result = {}
     with pool.connection() as d:
         for role in ["rider", "customer", "restaurant"]:
@@ -253,8 +264,8 @@ def actors(x: Actors, request: Request):
             if rows:
                 ids = [row["id"] for row in rows]
                 d.execute(
-                    "insert into actors select unnest(%s::text[]),%s,%s,%s,%s",
-                    (ids, role, x.rider_capacity, x.near.lat, x.near.lng),
+                    "insert into actors(id,role,capacity,lat,lng,dispatch_group) select unnest(%s::text[]),%s,%s,%s,%s,%s",
+                    (ids, role, x.rider_capacity, x.near.lat, x.near.lng, group),
                 )
                 if role == "rider":
                     d.execute(
@@ -265,7 +276,29 @@ def actors(x: Actors, request: Request):
                         "insert into positions(r,lat,lng) select unnest(%s::text[]),%s,%s",
                         (ids, x.near.lat, x.near.lng),
                     )
+                    if positions:
+                        for rider_id, pos in zip(ids, positions, strict=True):
+                            d.execute(
+                                "update positions set lat=%s,lng=%s where r=%s",
+                                (pos["lat"], pos["lng"], rider_id),
+                            )
     return result
+
+
+@app.post("/demo/session", include_in_schema=False)
+def demo_session(request: Request):
+    check(os.getenv("ENABLE_EVAL") == "1", 404, "Disabled")
+    throttle("demo:" + request.client.host, 60)
+    shop = dict(lat=19.060, lng=72.833)
+    positions = [dict(lat=19.053, lng=72.830), dict(lat=19.092, lng=72.836)]
+    actors = provision(
+        Actors(riders=2, restaurants=1, customers=1, rider_capacity=1, near=shop),
+        "demo-" + uid(),
+        positions,
+    )
+    return dict(
+        **actors, shop=shop, positions=positions, dropoff=dict(lat=19.065, lng=72.848)
+    )
 
 
 class Item(BaseModel):
@@ -315,15 +348,25 @@ def create(
     """Retry the same body and Idempotency-Key for the original PLACED response."""
     allow(a["role"] == "customer")
     with pool.connection() as d:
-        check(
-            one(
-                d,
-                "select id from actors where id=%s and role='restaurant'",
-                x.restaurant_id,
-            ),
-            404,
-            "Restaurant missing",
+        shop = one(
+            d,
+            """select s.id from actors s join actors c on s.dispatch_group=c.dispatch_group
+            where s.id=%s and s.role='restaurant' and c.id=%s and c.role='customer'""",
+            x.restaurant_id,
+            a["sub"],
         )
+        if not shop:
+            check(
+                not one(
+                    d,
+                    "select 1 from orders where c=%s and k=%s",
+                    a["sub"],
+                    idempotency_key,
+                ),
+                409,
+                "Key reused with different order",
+            )
+            raise HTTPException(404, "Restaurant missing")
         body = x.model_dump()
         total = sum(i.quantity * i.unit_price for i in x.items)
         row = one(
@@ -381,7 +424,12 @@ class Payment(BaseModel):
 )
 async def webhook(request: Request, x_signature: Annotated[str, Header()]):
     """X-Signature uses t=unix_seconds,v1=hex HMAC-SHA256 over timestamp, dot and exact body bytes. Replay returns 409."""
-    raw = await request.body()
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(process_webhook, await request.body(), x_signature)
+
+
+def process_webhook(raw, x_signature):
     m = re.fullmatch(r"t=([0-9]{1,12}),v1=([a-f0-9]{64})", x_signature)
     check(
         m
@@ -401,9 +449,51 @@ async def webhook(request: Request, x_signature: Annotated[str, Header()]):
         x = Payment.model_validate_json(raw)
     except ValidationError:
         raise HTTPException(422, "Bad event")
-    from starlette.concurrency import run_in_threadpool
+    return pay(x)
 
-    return await run_in_threadpool(pay, x)
+
+def demo_order(d, id, a):
+    check(os.getenv("ENABLE_EVAL") == "1", 404, "Disabled")
+    allow(a["role"] == "customer")
+    o = one(
+        d,
+        """select o.id,o.total from orders o join actors c on c.id=o.c
+        where o.id=%s and o.c=%s and starts_with(c.dispatch_group,'demo-')""",
+        id,
+        a["sub"],
+    )
+    check(o, 403, "Demo order required")
+    return o
+
+
+@app.post("/demo/orders/{id}/pay", include_in_schema=False)
+def demo_payment(id: str, a: User):
+    # Only a synthetic session owner can initiate this fixed mock transaction.
+    with pool.connection() as d:
+        o = demo_order(d, id, a)
+    raw = json.dumps(
+        dict(
+            id="demo_" + id,
+            type="payment.succeeded",
+            data=dict(order_id=id, amount=o["total"]),
+        )
+    ).encode()
+    stamp = str(int(time.time()))
+    signature = hmac.digest(
+        os.environ["WEBHOOK_SECRET"].encode(), stamp.encode() + b"." + raw, "sha256"
+    ).hex()
+    return process_webhook(raw, f"t={stamp},v1={signature}")
+
+
+@app.get("/demo/orders/{id}/events", include_in_schema=False)
+def demo_events(id: str, a: User):
+    with consistent() as d:
+        demo_order(d, id, a)
+        return {
+            "events": d.execute(
+                "select kind,at,detail from events where o=%s order by seq", (id,)
+            ).fetchall()
+        }
 
 
 def pay(x):
@@ -468,11 +558,16 @@ def status(id: str, x: Transition, a: User):
         if to == "READY":
             d.execute("insert into jobs(o) values(%s)", (id,))
         if to in ("CANCELLED", "DELIVERED"):
-            d.execute(
-                "update offers set state=%s where o=%s and state in ('pending','active')",
+            claim = d.execute(
+                "update offers set state=%s where o=%s and state in ('pending','active') returning id",
                 ("done" if to == "DELIVERED" else "cancelled", id),
-            )
-        event(d, id, to, actor=a["sub"], previous=old)
+            ).fetchone()
+        release = (
+            {}
+            if to not in ("CANCELLED", "DELIVERED")
+            else {"offer_id": claim["id"] if claim else None}
+        )
+        event(d, id, to, actor=a["sub"], previous=old, **release)
         return basic(
             one(
                 d,
@@ -545,7 +640,7 @@ def accept(id: str, offerId: str, a: User):
             409,
             "Expired or inactive",
         )
-        event(d, f["o"], "assigned", r=id)
+        event(d, f["o"], "assigned", r=id, offer_id=offerId)
         return basic(
             one(d, "update orders set rider=%s where id=%s returning *", id, f["o"])
         )
@@ -753,10 +848,10 @@ def measure():
   (select count(*) from offers f join orders o on o.id=f.o
     where (f.state='active' and (o.rider is distinct from f.r or o.status not in ('READY','PICKED_UP')))
        or (f.state='pending' and (o.rider is not null or o.status<>'READY'))) inconsistent_claims,
-  (select count(*) from jobs where failures>=5) failed_jobs,
-  (select count(*) from jobs where due<=now()) backlog,
+  (select count(*) from jobs j join orders o on j.o=o.id where failures>=5 and o.status='READY' and o.rider is null) failed_jobs,
+  (select count(*) from jobs j join orders o on j.o=o.id where due<=now() and o.status='READY' and o.rider is null) backlog,
   (select count(*) from offers where state='expired') expired,
-  (select max(extract(epoch from now()-due)) from jobs where due<now()) oldest_due_seconds,
+  (select max(extract(epoch from now()-due)) from jobs j join orders o on j.o=o.id where due<now() and o.status='READY' and o.rider is null) oldest_due_seconds,
   (select percentile_cont(.95) within group(order by extract(epoch from f.created-e.at))
   from (select o,min(at) created from events where kind='offered' group by o) f join events e on f.o=e.o where e.kind='READY') offer_p95_seconds""",
         )
@@ -768,7 +863,7 @@ def route(id: str, a: User):
     rider(a, id)
     with consistent() as d:
         rows = d.execute(
-            "select id,s,payload from orders where rider=%s and status in ('READY','PICKED_UP') order by changed",
+            "select id,s,payload from orders where rider=%s and status in ('READY','PICKED_UP') order by changed,id",
             (id,),
         ).fetchall()
         stops = []
@@ -786,4 +881,8 @@ def route(id: str, a: User):
                         eta_seconds=info["eta_seconds"],
                     )
                 )
-        return {"stops": sorted(stops, key=lambda item: item["stop"])}
+        stops.sort(key=lambda item: item["stop"])
+        for index, stop in enumerate(stops, 1):
+            stop["batch_stop"] = stop["stop"] if stop["batch"] else None
+            stop["stop"] = index
+        return {"stops": stops}

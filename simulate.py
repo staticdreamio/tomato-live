@@ -42,11 +42,14 @@ def payload(s, p):
     )
 
 
-async def main(mode, seed, output, independent=False):
+async def main(mode, seed, output, independent=True):
     count, period = (300, 120) if mode == "eval" else (200, 40)
     center = dict(lat=18.5, lng=73.8)
     cadence = []
     seen = set()
+    poll_intervals = []
+    ready_times = []
+    service_tasks = set()
     limits = httpx.Limits(
         max_connections=160, max_keepalive_connections=130, keepalive_expiry=15
     )
@@ -102,6 +105,7 @@ async def main(mode, seed, output, independent=False):
             await call(path, s, {"status": "ACCEPTED"})
             ready[o["id"]] = time.monotonic()
             await call(path, s, {"status": "READY"})
+            ready_times.append(time.monotonic() - ready[o["id"]])
 
         async def deliver(r, offer):
             nonlocal peak, expired
@@ -159,6 +163,7 @@ async def main(mode, seed, output, independent=False):
             path = "riders/" + r["id"]
             await asyncio.sleep(rng.random())
             last = 0
+            polled = None
             while len(done) < count and time.monotonic() - start < period + 65:
                 if not independent and time.monotonic() - last >= 5:
                     await call(
@@ -173,8 +178,15 @@ async def main(mode, seed, output, independent=False):
                     if last:
                         cadence.append(now - last)
                     last = now
+                now = time.monotonic()
+                if polled is not None:
+                    poll_intervals.append(now - polled)
+                polled = now
                 offers = (await call(path + "/offers", r))["offers"]
-                await asyncio.gather(*(deliver(r, f) for f in offers))
+                for f in offers:
+                    if f["offer_id"] not in service_tasks:
+                        service_tasks.add(f["offer_id"])
+                        deliveries.create_task(deliver(r, f))
                 await asyncio.sleep(2 if URL.startswith("https://") else 0.8)
 
         movers = (
@@ -182,12 +194,15 @@ async def main(mode, seed, output, independent=False):
             if independent
             else []
         )
-        await asyncio.gather(
-            *(create(i, c) for i, c in enumerate(actors["customers"])),
-            *(drive(i, r) for i, r in enumerate(riders)),
-        )
-        stopped.set()
-        await asyncio.gather(*movers)
+        try:
+            async with asyncio.TaskGroup() as deliveries:
+                for i, c in enumerate(actors["customers"]):
+                    deliveries.create_task(create(i, c))
+                for i, r in enumerate(riders):
+                    deliveries.create_task(drive(i, r))
+        finally:
+            stopped.set()
+            await asyncio.gather(*movers)
         elapsed = time.monotonic() - start
         report = dict(
             mode=mode,
@@ -205,6 +220,8 @@ async def main(mode, seed, output, independent=False):
             observed_seconds=percentiles(latencies),
             ping_seconds=percentiles(cadence),
             ping_intervals=len(cadence),
+            poll_seconds=percentiles(poll_intervals),
+            ready_http_seconds=percentiles(ready_times),
         )
         if os.getenv("TOMATO_ISOLATED") == "1":
             report["audit"] = verify(owners, output)
@@ -214,6 +231,10 @@ async def main(mode, seed, output, independent=False):
                 ).strip()
             except (OSError, subprocess.CalledProcessError):
                 report["base"] = None
+        observed = report["observed_seconds"]
+        report["within_latency_targets"] = bool(
+            latencies and observed["95"] < 2.5 and observed["99"] < 4
+        )
         save(report, output)
         assert len(done) == count and not expired
 
@@ -237,7 +258,8 @@ if __name__ == "__main__":
     parser.add_argument("--output")
     parser.add_argument(
         "--independent",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=True,
         help="schedule pings separately from pickup and delivery",
     )
     args = parser.parse_args()
