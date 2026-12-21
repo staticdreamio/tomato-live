@@ -16,6 +16,11 @@ def run(*args):
 port = int(os.getenv("TEST_PORT", "8765"))
 pgport = int(os.getenv("TEST_PGPORT", "55432"))
 cluster = f".pg-test-{pgport}"
+# All clients use TCP. Packaged Linux servers may default to a socket
+# directory writable only by the system postgres account.
+server_options = (
+    f"-p {pgport} -h 127.0.0.1 -c max_connections=100 -c unix_socket_directories=''"
+)
 for number in (port, pgport):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", number))
@@ -55,7 +60,7 @@ run(
     "-l",
     f"pg-{pgport}.log",
     "-o",
-    f"-p {pgport} -h 127.0.0.1 -c max_connections=100",
+    server_options,
     "start",
 )
 procs = []
@@ -119,7 +124,7 @@ try:
                 "-l",
                 f"pg-{pgport}.log",
                 "-o",
-                f"-p {pgport} -h 127.0.0.1 -c max_connections=100",
+                server_options,
                 "start",
             )
         procs.append(sp.Popen([sys.executable, "worker.py"]))

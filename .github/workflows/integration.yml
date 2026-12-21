@@ -22,3 +22,6 @@ jobs:
       - run: python local.py -m pytest -q
       - run: python local.py recovery
       - run: python local.py simulate.py
+      - name: PostgreSQL startup diagnostics
+        if: failure()
+        run: grep -E 'FATAL:|PANIC:|could not bind|could not create lock' pg-55432.log || true
