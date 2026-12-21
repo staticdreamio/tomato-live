@@ -1,12 +1,18 @@
 # Tomato Live
 
-[Live Swagger API](https://tomato-live-staticdreamio.onrender.com/docs) · [Health](https://tomato-live-staticdreamio.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Verification](docs/coverage.md)
+[Open the delivery simulator](https://tomato-live-studio.onrender.com/) | [API](https://tomato-live-studio.onrender.com/docs) | [Health](https://tomato-live-studio.onrender.com/health) | [Verification](docs/coverage.md)
 
-The free demo can take about a minute to wake up. Create fresh test actors for each session. Test data is temporary. The service runs the API, worker and PostgreSQL together for this deployment.
+Tomato Live follows a delivery from checkout to drop-off. The browser runs a real order through the dispatch API. Payments, meals and rider positions are simulated. The map is a schematic of Bandra, Mumbai.
 
-Food delivery dispatch API with atomic offer reservations, live customer tracking, signed mock payments and evidence-based support. The entry page opens Swagger. Start with the timeout demo to see a late rider rejected after the offer moves on.
+## Try it without a login
 
-## First minute
+1. Choose a meal and quantity, then select **Run live demo**. The restaurant accepts the order and marks it ready. Watch the first rider collect and deliver it.
+2. Select **Reset demo**, choose **Rider timeout**, then run again. Wait for the 30-second clock. The old offer is rejected with HTTP 409 and Rider B takes over. Compare the event times in **Activity**.
+3. For manual control, start with **Place order** and follow the changing button. You can pause, ask **Why is it delayed?**, reload the tab or resume automatically. A pause leaves the server's offer clock running.
+
+The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
+
+## Run the command-line demo
 
 With Python 3.13 and PostgreSQL 17 contrib installed and on PATH, run these commands from the repository root. The launcher generates its own secrets. No account or .env is needed.
 
@@ -19,7 +25,7 @@ python -m pip install -r requirements.txt
 python local.py demo.py timeout
 ~~~
 
-Allow one real 30-second deadline. The transcript names A and B, checks the replay, catches A's late 409, shows a new ETA and verifies delivery. [Example output](docs/evidence/demo.txt) - [Defect before](docs/evidence/red.txt) - [After](docs/evidence/green.txt). The preview may run older code. Use the local launcher for reproducible evidence.
+Allow one real 30-second deadline. The transcript names A and B, checks the replay, catches A's late 409, shows a new ETA and verifies delivery. [Example output](docs/evidence/demo.txt) - [Defect before](docs/evidence/red.txt) - [After](docs/evidence/green.txt). Use the local launcher for reproducible evidence.
 
 |Check|Command|
 |---|---|
@@ -53,8 +59,8 @@ To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment
 ## Persistent deployment
 
 1. Copy .env.example to .env. Set POSTGRES_PASSWORD and JWT_SECRET independently using random hex strings of at least 32 bytes each. Use a separate WEBHOOK_SECRET. For evaluation set it to the test value in the private challenge dashboard. Never reuse the mock payment secret for other purposes.
-2. Run `docker compose up --build -d --scale worker=2`. The migration service runs numbered SQL files once under an advisory lock. Open http://localhost:8765/docs and check /health. A 503 means the worker heartbeat is stale or a job exhausted retries.
-3. From the host, run `python demo.py` with matching .env. Use an idle instance for `python demo.py timeout`. For native deployment set DATABASE_URL, run `python db.py`, and start `python worker.py` and `uvicorn api:app --port 8765` in separate processes.
+2. Run `docker compose up --build -d --scale worker=2`. The migration service runs numbered SQL files once under an advisory lock. Open [the simulator](http://localhost:8765/) and check /health. The API reference remains at /docs. A 503 means the worker heartbeat is stale or a job exhausted retries.
+3. From the host, run `python demo.py` with matching .env. The CLI requests an isolated actor group for both scenarios. For native deployment set DATABASE_URL, run `python db.py`, and start `python worker.py` and `uvicorn api:app --port 8765` in separate processes.
 4. For public evaluation use an isolated database, HTTPS, a persistent volume and an always-on host. Expose only the reverse proxy. Disable proxy buffering and caching of /track and allow long reads. Enable ENABLE_EVAL=1 during judging only. This hook issues real test tokens and accepts synthetic actors without a login. Keep real users and payment data out. Disable the hook after judging.
 5. Set BASE_URL to your live origin and repeat demo.py, test /docs and SSE incognito, check worker logs and keep load tests on disposable local infrastructure. Keep the link up through 31 January 2027. Never publish .env or local logs.
 
@@ -81,7 +87,7 @@ Use the returned customer token, restaurant ID and order ID for CUSTOMER, SHOP a
 |POST /riders/{id}/location|Own rider JWT, lat and lng every five seconds. Test actors start at near.|
 |GET /riders/{id}/offers|Own unexpired offers with offer_id and order_id.|
 |POST /riders/{id}/offers/{offerId}/accept|Own rider JWT, no body. Late acceptance returns 409.|
-|GET /riders/{id}/route|Own active stops with batch and stop number.|
+|GET /riders/{id}/route|Own active stops with a unique stop number and batch_stop for paired stops.|
 |GET /orders/{id}|Owner, relevant restaurant, assigned rider or admin.|
 |GET /orders/{id}/track|Customer only. SSE snapshot events include status, location, stale, eta_seconds. Reconnect for latest state.|
 |POST /support/ask|Customer sends order_id and question. Delay responses include reason and recent timeline.|
@@ -102,7 +108,7 @@ python local.py simulate.py hotspot --output hotspot.json
 python local.py simulate.py fanout --output fanout.json
 ~~~
 
-Run sequentially. The optional independent scheduler keeps pings separate from simulated service. The fault preset restarts one launcher-owned worker. Only healthy workloads export a full replay trace. These contain synthetic IDs, event times, distances and slot numbers. Use ordinary Python with assertions enabled. [Results and limitations](docs/coverage.md).
+Run sequentially. Pings and offer polling run independently from service. Use --no-independent to couple pings to polling. Client timings include the simulator queue. A failed latency target emits a warning in CI. The fault preset restarts one launcher-owned worker. Only healthy workloads export a full replay trace. These contain synthetic IDs, event times, distances and slot numbers. Use ordinary Python with assertions enabled. [Results and limitations](docs/coverage.md).
 
 ## Support configuration
 

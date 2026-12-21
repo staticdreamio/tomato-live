@@ -1,0 +1,626 @@
+{
+  "environment": "Private loopback, Windows, two workers, Python 3.13, PostgreSQL 17.6. Timing runs overlapped some other checks. Source parent 483fabc, bounded client patch in the same release as this file.",
+  "iterations_before_bounding": [
+    {
+      "mode": "default",
+      "independent_movement": true,
+      "seed": 42,
+      "created": 200,
+      "offered": 200,
+      "accepted": 200,
+      "expired_accepts": 0,
+      "completed": 200,
+      "unresolved": 0,
+      "peak": 2,
+      "elapsed": 50.91932669997914,
+      "drain": 3.4768651999766007,
+      "observed_seconds": {
+        "50": 3.635096100042574,
+        "95": 10.06634890002897,
+        "99": 12.357032699976116
+      },
+      "ping_seconds": {
+        "50": 4.700539500045124,
+        "95": 10.36057780002011,
+        "99": 13.572603999986313
+      },
+      "ping_intervals": 988,
+      "poll_seconds": {
+        "50": 1.7781306999968365,
+        "95": 7.211872499960009,
+        "99": 10.868011900049169
+      },
+      "ready_http_seconds": {
+        "50": 1.4822867999901064,
+        "95": 6.356229900033213,
+        "99": 9.471764800022356
+      },
+      "loop_lag_seconds": {
+        "50": 0.046569199999794364,
+        "95": 0.08912670001154765,
+        "99": 0.10688829998252913
+      },
+      "api_pool_wait_ms_total": 535,
+      "audit": {
+        "events": {
+          "PLACED": 200,
+          "paid": 200,
+          "ACCEPTED": 200,
+          "READY": 200,
+          "offered": 200,
+          "peak": 2,
+          "assigned": 200,
+          "PICKED_UP": 200,
+          "DELIVERED": 200
+        },
+        "winners": 200,
+        "unique_offered": 200,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.043395042419433594,
+          "95": 0.10759115219116211,
+          "99": 0.12354516983032227
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": null,
+          "95": null,
+          "99": null
+        }
+      },
+      "base": "483fabc03b784bfabe01d3a229a6765d9e13eb58",
+      "within_latency_targets": false
+    },
+    {
+      "mode": "eval",
+      "independent_movement": true,
+      "seed": 42,
+      "created": 300,
+      "offered": 300,
+      "accepted": 300,
+      "expired_accepts": 0,
+      "completed": 300,
+      "unresolved": 0,
+      "peak": 2,
+      "elapsed": 122.19778330001282,
+      "drain": 2.5214044000022113,
+      "observed_seconds": {
+        "50": 0.6851894999854267,
+        "95": 4.263563000014983,
+        "99": 5.98681549995672
+      },
+      "ping_seconds": {
+        "50": 5.000606800022069,
+        "95": 7.132560199999716,
+        "99": 8.441996700013988
+      },
+      "ping_intervals": 2400,
+      "poll_seconds": {
+        "50": 0.8269570999545977,
+        "95": 2.7281246000202373,
+        "99": 4.591043600055855
+      },
+      "ready_http_seconds": {
+        "50": 0.01717179996194318,
+        "95": 2.252937800018117,
+        "99": 3.57044759998098
+      },
+      "loop_lag_seconds": {
+        "50": 0.009162699978332967,
+        "95": 0.05654730001697317,
+        "99": 0.07204990001628175
+      },
+      "api_pool_wait_ms_total": 13657,
+      "audit": {
+        "events": {
+          "PLACED": 300,
+          "paid": 300,
+          "ACCEPTED": 300,
+          "READY": 300,
+          "offered": 300,
+          "peak": 2,
+          "assigned": 300,
+          "PICKED_UP": 300,
+          "DELIVERED": 300
+        },
+        "winners": 300,
+        "unique_offered": 300,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.04699420928955078,
+          "95": 0.10082221031188965,
+          "99": 0.12434005737304688
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": null,
+          "95": null,
+          "99": null
+        }
+      },
+      "base": "483fabc03b784bfabe01d3a229a6765d9e13eb58",
+      "within_latency_targets": false
+    }
+  ],
+  "first_bounded_attempt": "Stopped on an offer poll with httpx.ReadError. Shortened idle keepalive to three seconds and allowed one disconnected GET retry. Mutations are never replayed here.",
+  "bounded_runs": [
+    {
+      "mode": "default",
+      "independent_movement": true,
+      "seed": 42,
+      "created": 200,
+      "offered": 200,
+      "accepted": 200,
+      "expired_accepts": 0,
+      "completed": 200,
+      "unresolved": 0,
+      "peak": 2,
+      "elapsed": 42.38783450005576,
+      "drain": 2.521823100047186,
+      "observed_seconds": {
+        "50": 0.406348499993328,
+        "95": 0.8557578999898396,
+        "99": 0.9052444000262767
+      },
+      "ping_seconds": {
+        "50": 4.999104199989233,
+        "95": 5.04906419996405,
+        "99": 5.101773399976082
+      },
+      "ping_intervals": 800,
+      "poll_seconds": {
+        "50": 0.8181029999977909,
+        "95": 0.8556021999684162,
+        "99": 0.8924440999981016
+      },
+      "ready_http_seconds": {
+        "50": 0.0076846000156365335,
+        "95": 0.02076739998301491,
+        "99": 0.03967889997875318
+      },
+      "loop_lag_seconds": {
+        "50": 0.0033689000410959125,
+        "95": 0.01343069999711588,
+        "99": 0.01536849996773526
+      },
+      "http_concurrency": 24,
+      "read_retries": 0,
+      "client_queue_seconds": {
+        "50": 3.2999669201672077e-06,
+        "95": 8.700008038431406e-06,
+        "99": 1.7400016076862812e-05
+      },
+      "api_pool_wait_ms_total": 1173,
+      "audit": {
+        "events": {
+          "PLACED": 200,
+          "paid": 200,
+          "ACCEPTED": 200,
+          "READY": 200,
+          "offered": 200,
+          "peak": 2,
+          "assigned": 200,
+          "PICKED_UP": 200,
+          "DELIVERED": 200
+        },
+        "winners": 200,
+        "unique_offered": 200,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.04362201690673828,
+          "95": 0.09233617782592773,
+          "99": 0.0995938777923584
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": null,
+          "95": null,
+          "99": null
+        }
+      },
+      "base": "483fabc03b784bfabe01d3a229a6765d9e13eb58",
+      "within_latency_targets": true
+    },
+    {
+      "mode": "eval",
+      "independent_movement": true,
+      "seed": 42,
+      "created": 300,
+      "offered": 300,
+      "accepted": 300,
+      "expired_accepts": 0,
+      "completed": 300,
+      "unresolved": 0,
+      "peak": 2,
+      "elapsed": 121.92242800001986,
+      "drain": 2.207892799982801,
+      "observed_seconds": {
+        "50": 0.4081636999617331,
+        "95": 0.8574372999719344,
+        "99": 0.9122408000403084
+      },
+      "ping_seconds": {
+        "50": 4.9994616999756545,
+        "95": 5.056053999986034,
+        "99": 5.120366100047249
+      },
+      "ping_intervals": 2400,
+      "poll_seconds": {
+        "50": 0.8194489000015892,
+        "95": 0.8580273000407033,
+        "99": 0.907139900024049
+      },
+      "ready_http_seconds": {
+        "50": 0.008048299991060048,
+        "95": 0.0196577999740839,
+        "99": 0.05975329998182133
+      },
+      "loop_lag_seconds": {
+        "50": 0.0037930000107735395,
+        "95": 0.01310350006679073,
+        "99": 0.01563530002022162
+      },
+      "http_concurrency": 24,
+      "read_retries": 0,
+      "client_queue_seconds": {
+        "50": 3.2999669201672077e-06,
+        "95": 9.300012607127428e-06,
+        "99": 0.004523599985986948
+      },
+      "api_pool_wait_ms_total": 3662,
+      "audit": {
+        "events": {
+          "PLACED": 300,
+          "paid": 300,
+          "ACCEPTED": 300,
+          "READY": 300,
+          "offered": 300,
+          "peak": 2,
+          "assigned": 300,
+          "PICKED_UP": 300,
+          "DELIVERED": 300
+        },
+        "winners": 300,
+        "unique_offered": 300,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.04952383041381836,
+          "95": 0.09753704071044922,
+          "99": 0.10760688781738281
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": null,
+          "95": null,
+          "99": null
+        }
+      },
+      "base": "483fabc03b784bfabe01d3a229a6765d9e13eb58",
+      "within_latency_targets": true
+    },
+    {
+      "mode": "default",
+      "independent_movement": true,
+      "seed": 42,
+      "created": 200,
+      "offered": 200,
+      "accepted": 200,
+      "expired_accepts": 0,
+      "completed": 200,
+      "unresolved": 0,
+      "peak": 2,
+      "elapsed": 42.304786399996374,
+      "drain": 2.4235579000087455,
+      "observed_seconds": {
+        "50": 0.40048760001081973,
+        "95": 0.8166972000035457,
+        "99": 0.8831784999929368
+      },
+      "ping_seconds": {
+        "50": 4.998975099995732,
+        "95": 5.046788899984676,
+        "99": 5.1021196999936365
+      },
+      "ping_intervals": 800,
+      "poll_seconds": {
+        "50": 0.8172538999933749,
+        "95": 0.8543895999900997,
+        "99": 0.890508700045757
+      },
+      "ready_http_seconds": {
+        "50": 0.008426400017924607,
+        "95": 0.02143429999705404,
+        "99": 0.09315989998867735
+      },
+      "loop_lag_seconds": {
+        "50": 0.0032597000245004892,
+        "95": 0.012563600030262023,
+        "99": 0.015406500024255365
+      },
+      "http_concurrency": 24,
+      "read_retries": 0,
+      "client_queue_seconds": {
+        "50": 3.4999684430658817e-06,
+        "95": 8.500006515532732e-06,
+        "99": 1.4099990949034691e-05
+      },
+      "api_pool_wait_ms_total": 1389,
+      "audit": {
+        "events": {
+          "PLACED": 200,
+          "paid": 200,
+          "ACCEPTED": 200,
+          "READY": 200,
+          "offered": 200,
+          "peak": 2,
+          "assigned": 200,
+          "PICKED_UP": 200,
+          "DELIVERED": 200
+        },
+        "winners": 200,
+        "unique_offered": 200,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.04463911056518555,
+          "95": 0.09952282905578613,
+          "99": 0.2871530055999756
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": null,
+          "95": null,
+          "99": null
+        }
+      },
+      "base": "483fabc03b784bfabe01d3a229a6765d9e13eb58",
+      "within_latency_targets": true
+    }
+  ],
+  "scenarios": [
+    {
+      "mode": "hotspot",
+      "elapsed": 1.244821700034663,
+      "result": {
+        "control_seconds": 0.16744260000996292,
+        "hot_seconds": [
+          0.22335779998684302,
+          0.3630562999751419,
+          0.5010044000227936,
+          0.6433940000133589,
+          0.7695135999820195,
+          0.9037992000230588
+        ]
+      },
+      "audit": {
+        "events": {
+          "PLACED": 7,
+          "paid": 7,
+          "ACCEPTED": 7,
+          "READY": 7,
+          "offered": 7,
+          "peak": 1,
+          "no_candidate": 5,
+          "assigned": 7,
+          "PICKED_UP": 7,
+          "DELIVERED": 7
+        },
+        "winners": 7,
+        "unique_offered": 7,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.4888761043548584,
+          "95": 0.7299268245697021,
+          "99": 0.7299268245697021
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": null,
+          "95": null,
+          "99": null
+        }
+      }
+    },
+    {
+      "mode": "fault",
+      "elapsed": 65.80461019999348,
+      "result": {
+        "injected": [
+          "worker restart",
+          "late accept",
+          "silent rider",
+          "reconnect"
+        ],
+        "worker_restarts": 1,
+        "late_409": 1,
+        "stale_recovered": 1,
+        "reconnections": 3
+      },
+      "audit": {
+        "events": {
+          "PLACED": 1,
+          "paid": 1,
+          "ACCEPTED": 1,
+          "READY": 1,
+          "offered": 2,
+          "peak": 1,
+          "expired": 1,
+          "assigned": 1,
+          "PICKED_UP": 1,
+          "DELIVERED": 1
+        },
+        "winners": 1,
+        "unique_offered": 1,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.1414499282836914,
+          "95": 0.1414499282836914,
+          "99": 0.1414499282836914
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": 0.272697,
+          "95": 0.272697,
+          "99": 0.272697
+        }
+      }
+    },
+    {
+      "mode": "fanout",
+      "elapsed": 2.7922453000210226,
+      "result": {
+        "1": {
+          "samples": 1,
+          "after_ack": {
+            "50": 0.00958589999936521,
+            "95": 0.00958589999936521,
+            "99": 0.00958589999936521
+          },
+          "from_send": {
+            "50": 0.02995779999764636,
+            "95": 0.02995779999764636,
+            "99": 0.02995779999764636
+          }
+        },
+        "25": {
+          "samples": 25,
+          "after_ack": {
+            "50": 0.01891990000149235,
+            "95": 0.0287547999760136,
+            "99": 0.029399999999441206
+          },
+          "from_send": {
+            "50": 0.028705400007311255,
+            "95": 0.038540299981832504,
+            "99": 0.03918550000526011
+          }
+        },
+        "100": {
+          "samples": 100,
+          "after_ack": {
+            "50": 0.07258310000179335,
+            "95": 0.10961590002989396,
+            "99": 0.11062410002341494
+          },
+          "from_send": {
+            "50": 0.09494260000064969,
+            "95": 0.1319754000287503,
+            "99": 0.13298360002227128
+          }
+        }
+      },
+      "audit": {
+        "events": {
+          "PLACED": 6,
+          "paid": 6,
+          "ACCEPTED": 6,
+          "READY": 6,
+          "offered": 6,
+          "peak": 2,
+          "assigned": 6,
+          "PICKED_UP": 6,
+          "DELIVERED": 6
+        },
+        "winners": 6,
+        "unique_offered": 6,
+        "unoffered": 0,
+        "server_seconds": {
+          "50": 0.054508209228515625,
+          "95": 0.07711601257324219,
+          "99": 0.07711601257324219
+        },
+        "remaining": 0,
+        "postgres": 170006,
+        "reassignment_seconds": {
+          "50": null,
+          "95": null,
+          "99": null
+        }
+      }
+    }
+  ],
+  "processes": [
+    "PASS disabled actor hook, movement across processes, shared throttle, actor isolation, minute reset"
+  ],
+  "recovery": [
+    "Stale heartbeat rejected",
+    "Outage rejected",
+    "Upgrade, rerun, persistent actor and worker recovery passed"
+  ],
+  "plans": [
+    "Execution Time: 0.239 ms",
+    "Execution Time: 0.712 ms",
+    "Execution Time: 1.192 ms",
+    "Execution Time: 2.412 ms"
+  ],
+  "matrix_and_probes": [
+    "cadence.trace.json complete healthy event sequences: 300",
+    "default1.trace.json complete healthy event sequences: 200",
+    "default2.trace.json complete healthy event sequences: 200",
+    "default3.trace.json complete healthy event sequences: 200",
+    "eval1.trace.json complete healthy event sequences: 300",
+    "eval2.trace.json complete healthy event sequences: 300",
+    "eval3.trace.json complete healthy event sequences: 300",
+    "Rejected role/transition cases: 224",
+    "Other batch got the offer: True",
+    "Same batch pending: 0",
+    "Key reuse changed point / absent shop: 409 409",
+    "Boolean latitude HTTP: 422",
+    "Stored latitude: 61.01",
+    "Divergent route (batch, stop): [(False, 1), (False, 2)]",
+    "Why is my order delayed? ['get_order', 'get_delay', 'get_timeline'] NO_ELIGIBLE_RIDER",
+    "What is holding up my food? ['get_order', 'get_delay', 'get_timeline'] NO_ELIGIBLE_RIDER",
+    "Any reason for the wait? ['get_order', 'get_delay', 'get_timeline'] NO_ELIGIBLE_RIDER",
+    "What is the holdup? ['get_order', 'get_delay', 'get_timeline'] NO_ELIGIBLE_RIDER",
+    "Where is my order? ['get_order'] None",
+    "Health before exhaustion: 200",
+    "Health exhausted: 503",
+    "Health after cancellation: 200",
+    "Terminal failed job: []",
+    "Eligible under runbook: 0",
+    "Health after manual reset: 200",
+    "Missing payment and pickup rejected",
+    "Mismatched expiry rejected"
+  ],
+  "tests": [
+    "57 passed in 90.93s (0:01:30)"
+  ],
+  "suite_history": {
+    "events": {
+      "PLACED": 67,
+      "paid": 62,
+      "CANCELLED": 44,
+      "ACCEPTED": 61,
+      "READY": 59,
+      "offered": 75,
+      "peak": 2,
+      "assigned": 44,
+      "PICKED_UP": 17,
+      "DELIVERED": 17,
+      "no_candidate": 6,
+      "expired": 22,
+      "obsolete_job": 1
+    },
+    "winners": 44,
+    "unique_offered": 53,
+    "unoffered": 6,
+    "server_seconds": {
+      "50": 0.044200897216796875,
+      "95": 0.11058712005615234,
+      "99": 0.12516403198242188
+    },
+    "remaining": 0,
+    "postgres": 170006,
+    "reassignment_seconds": {
+      "50": 0.039942,
+      "95": 0.089256,
+      "99": 0.100037
+    }
+  }
+}

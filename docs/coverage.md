@@ -1,4 +1,34 @@
-# Candidate tracker · 21 Dec 2026
+# Tomato Live studio release | 21 December 2026
+
+[Open the demo](https://tomato-live-studio.onrender.com/) | [Local measurements](evidence/studio.json) | [First studio build on GitHub Actions](https://github.com/staticdreamio/tomato-live/actions/runs/50809837989)
+
+This section supersedes the earlier release decision below. The release branch is codex/live-studio. Main and the prior release branch remain on their previous deployments. The application role uses an isolated schema on persistent PostgreSQL. No contest entry was submitted.
+
+|Phase|Change and reproduction|Observed result|
+|---|---|---|
+|0 P0 contract|verify_live.py on the studio HTTPS origin, revision 483fabc|14/14 operations, six web assets, admin access, duplicate payment rejection and an updated SSE frame. The independent organizer fixture remains unavailable.|
+|1 P0 dispatch|worker.py, 004.sql and 005.sql. python local.py -m pytest -q with test_cancelled_exhaustion, test_backoff_ceiling and test_concurrent_demo_groups_and_cli|An exhausted READY job produced 503. Cancellation restored 200. A new location woke a capped retry within the four-second test bound. Two browser groups and one isolated CLI group can overlap. Default evaluation batches still share a city.|
+|2 P0 API|api.py and python local.py -m docs.review_probes|224 rejected role or transition combinations. Boolean latitude returned 422. Both changed idempotency payloads returned 409. Owners of ordinary or isolated evaluation orders cannot use browser signing.|
+|3 P0 tracking and support|support.py, api.route, test_support.py and the same probes|Four delay phrasings returned the same reason, the tracking control did not. Separate jobs received stops 1 and 2. The free local classifier runs in the deployment. Hosted selection is disabled by choice.|
+|4 P0 audit and load|audit.py, simulate.py, scenarios.py and the [measurements](evidence/studio.json). Run the README commands sequentially.|Missing lifecycle events and an inconsistent release were rejected. The hotspot's sixth offer arrived at 0.904 s. A worker restart, a late 409, three reconnects, stale recovery and delivery passed. 100-reader p95 after acknowledgment was 110 ms on one movement.|
+|5 P0 deployment|python local.py recovery and python local.py multiprocess_check.py. GitHub Actions runs Compose with two workers and ci/browser.py.|Upgrade, migration rerun, outage and recovery passed locally. GitHub Chromium completed desktop and mobile flows, then confirmed two deliveries after container replacement. Five migrations applied in the studio schema. ops/monitor.sql recorded HTTP 200 with a healthy worker.|
+|6 P1 walkthrough|web/, demo.py timeout and the [presenter guide](walkthrough.md)|A manual browser order on Render retained payment on reload, continued to delivery and showed all eight events. The separate live timeout check finished in 35.08 s. One expiry, one late 409, B assigned, ETA changed from 973 to 216 seconds and zero remaining stops.|
+
+### Timing and scope
+
+The local suite passed 57 tests in 90.93 s. The simulator polls independently of delivery work. Two pre-limit runs under variable local load missed the 2.5 s p95 and 4 s p99 client targets, with p95 of 10.066 s and 4.264 s. A first bounded run encountered a disconnected GET. The final simulator caps concurrency at 24, retires idle connections after three seconds and retries one disconnected read. The client clock includes queueing. It reports loop lag, READY request time, polling intervals and cumulative API pool wait. CI emits a warning if the latency targets are missed.
+
+|Orders|Delivered|Client p95 / p99 s|Server p95 s|Read retries|Targets met|
+|---|---|---|---|---|---|
+|default 200|200|0.856 / 0.905|0.092|0|True|
+|eval 300|300|0.857 / 0.912|0.098|0|True|
+|default 200|200|0.817 / 0.883|0.100|0|True|
+
+These samples include no public stress traffic. Short runs do not establish a throughput ceiling. Render can sleep. The independent four-hour monitor samples health through January and does not send external alerts. Long-term uptime, provider-based support, organizer scoring and an actual human rehearsal remain unverified.
+
+---
+
+# Historical candidate tracker · 21 Dec 2026
 
 Windows, Python 3.13.2 in .venv, PostgreSQL 17.6 with contrib, two worker processes and one API. Parent dbb7d46. Repository visibility checked public. First local commit 830585f at 16:26 IST. History and old ZIP filename checks found no .env, private brief or log matches. Archive contents and unlock time are uncertified. Do not submit the old archive.
 

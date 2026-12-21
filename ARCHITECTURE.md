@@ -84,6 +84,14 @@ read_snapshot uses a single statement. route and evidence run under short repeat
 
 The sphere has radius 6,378,168 m. Travel uses 5 m/s, plus 60 seconds before pickup. The second compatible stop adds the first leg, inter-stop leg and 30 seconds for handoff. Snapshot queries cost roughly 200 reads/s at 100 idle readers, plus notifications. At 1,000 readers that suggests 2,000 reads/s before movement. Watch pool_wait_ms and pool_available per process. Test shared snapshot caching for subscribers to the same order before adding another service. 50,000/day averages 0.58 orders/s. Eval schedules 2.5/s. A hypothetical 10x daily-average peak is 5.79/s. Neither is a measured production ceiling.
 
+## Browser sessions and dispatch recovery
+
+The root page and /static assets ship in the API image. With evaluation enabled, POST /demo/session creates synthetic customer, merchant and rider identities. Each session gets its own dispatch group. The default evaluation group is shared citywide. CLI orders opt into a different isolated group. Restaurant selection, pressure, capacity, eligibility and wakeups all respect group membership. Only the customer of a browser order can request the signed mock payment or read that order's event list. The signing key stays on the server. The browser uses authenticated fetch for SSE and retrieves the current snapshot on reconnect.
+
+Migration 004 adds group membership. Migration 005 marks jobs sleeping after an empty search. Location updates and slot releases coalesce into one durable signal per rider while any job sleeps. Idle workers consume at most 16 signals and wake up to 16 nearby waiting jobs at a time. Regular dispatch checks freshness, radius, attempted riders and slot ownership again under locks. Skipped or lost wakeups still have a timer bounded at 30 seconds. Exhausted jobs block health only while READY and unassigned. A worker retires obsolete rows under the job-before-order lock order and records an obsolete_job event.
+
+Replay validates the transition path, receipt, paid flag, winner, slot and final offer state. Older trace files lack receipt and offer identifiers, so replay can only validate the fields they captured. Route stop numbers are unique across the rider's active jobs. batch_stop describes a paired delivery. Independent ETA estimates assume direct travel for each unbatched job.
+
 ## Recovery runbook
 
 The operator retaining the evaluation account should watch health, oldest_due_seconds, failed_jobs, inconsistent_claims, stale and pool wait through 31 Jan 2027 IST. Confirm external alert delivery separately. ops/monitor.sql records samples only. On 503 check connectivity and heartbeat before changing jobs. Inspect failures and offer history privately. Correct the cause, then bind the affected ID in a trusted SQL client. Lock job before order and verify READY, unassigned and still exhausted. Use a single transaction. Never delete reservations to clear a backlog.

@@ -1,6 +1,12 @@
 # Rehearsal guide
 
-No rehearsal has been completed. Use the [evidence](coverage.md) with a timer and a fresh shell. Do not show credentials, the dashboard or local logs on screen.
+## Browser walkthrough
+
+Open [Tomato Live](https://tomato-live-studio.onrender.com/). Allow time for the free instance to wake. Select **Rider timeout** and **Run live demo**. Follow the order total and signed mock payment. While the first rider considers the offer, open **Activity** to show when the restaurant marked it ready. Switch back to **Live demo**. Let the full 30 seconds elapse. Point out the rejected late acceptance and the second rider. Ask why the order was delayed. Follow the remaining distance and ETA to pickup and delivery. Open **Activity** again to show the single assignment.
+
+For a shorter run choose **Standard**. To narrate every step yourself, start with **Place order**. Reloading restores the order paused. Resume with the top button. This is a synthetic delivery. Only the map and participants are simulated along with the mock payment. The worker, clock, order history, stream and support lookups run on the deployed service.
+
+The longer practice sessions below remain for the presenter. Use the [evidence](coverage.md) with a timer. Keep credentials and local logs off screen.
 
 ## Normal run · 15 minutes
 
