@@ -10,7 +10,7 @@ Tomato Live follows a delivery from checkout to drop-off. The browser runs a rea
 2. Select **Reset demo**, choose **Rider timeout**, then run again. Wait for the 30-second clock. The old offer is rejected with HTTP 409 and Rider B takes over. Compare the event times in **Activity**.
 3. For manual control, start with **Place order** and follow the changing button. You can pause, ask **Why is it delayed?**, reload the tab or resume automatically. A pause leaves the server's offer clock running.
 
-The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
+See the [release report](docs/studio-release.md) for the deployed commit, test results and rollback procedure. The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
 
 ## Run the command-line demo
 

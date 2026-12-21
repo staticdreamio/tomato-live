@@ -12,9 +12,9 @@ The longer practice sessions below remain for the presenter. Use the [evidence](
 
 |Clock|Action and explanation|
 |---|---|
-|0–2|Run python local.py demo.py timeout. Explain one customer outcome, repeat creation, payment replay and a real deadline. Use the remaining seconds to show exclusive_slot.|
+|0–2|Start the Rider timeout scenario. Explain one customer outcome, repeat creation, payment replay and a real deadline. Use the remaining seconds to show exclusive_slot.|
 |2–4|Open api.create, pay and status. Explain minor units, retry conflicts, receipt uniqueness and atomic READY.|
-|4–8|Sketch worker.CLAIM, dispatch and api.accept. Contrast attempted riders with free supply. Use the two traces below.|
+|4–8|Sketch worker.CLAIM, dispatch and api.accept. Explain how attempted riders affect free supply. Use the two traces below.|
 |8–10|Open api.read_snapshot and track. Compute a 500 m pickup plus 1 km drop as 360 seconds. Show seen and delivery zero.|
 |10–12|Show api.evidence and support.answer. Explain a past expiry, unknown cause and local fallback.|
 |12–14|Use audit.replay and the workload table. Explain 200 slots, service acceleration and client polling.|
@@ -36,14 +36,14 @@ Run python local.py -m pytest -qs -k cross_radius. In the [failing trace](eviden
 |Which constraint prevents duplicate slot ownership?|exclusive_slot in 001.sql.|Pending and active share (r,n). exclusive_order protects each meal. The foreign key references bounded slots.|
 |What if acceptance starts at 29.9 s?|The locked update must still beat the deadline.|api.accept locks the position and offer before checking freshness and database wall time. Equality loses.|
 |Can a closer rider be skipped?|Yes, when locked.|test_locked_nearest shows SKIP LOCKED. This improves progress at the cost of strict distance order under contention.|
-|What happens on silence or return?|At 60 s a position is ineligible. A ping restores eligibility.|A pending offer can still occupy a slot until expiry. test_backoff_ceiling measured 30.08 s after supply returned.|
+|What happens on silence or return?|At 60 s a position is ineligible. A ping restores eligibility.|A pending offer can still occupy a slot until expiry. The retry timer caps at 30 s. test_backoff_ceiling verifies that fresh supply can wake a waiting job within four seconds.|
 |How can 300 orders fit?|Delivery releases each slot.|100 riders times two slots limits simultaneous reservations. The accelerated workload recycles them over 120 s.|
 |What does signing prove?|A holder of the shared secret signed the exact bytes.|Time tolerance narrows replay. The receipt’s event and order uniqueness enforce one credit.|
 |How is customer isolation enforced?|Identity is bound before streaming or tool selection.|Only distances from sibling destinations affect public ETA. The route is restricted to its rider.|
 |What can the model decide?|It requests allowlisted reads.|Arguments must be empty. The code adds required tools, formats validated facts and keeps unverified causes unknown.|
-|What fails at ten times the streams?|I would measure pool queues first.|100 readers saw 84 ms p95 on one movement. At 1,000 idle readers reconciliation could require 2,000 reads/s. That extrapolation is untested.|
+|What fails at ten times the streams?|I would measure pool queues first.|100 readers saw 110 ms p95 on one movement. At 1,000 idle readers reconciliation could require 2,000 reads/s. That extrapolation is untested.|
 |How do you recover?|Check heartbeat, database and failed_jobs.|Use the architecture runbook. Restore the prior compatible image or requeue only a diagnosed exhausted job.|
-|Which results are public?|Only read-only preview probes were repeated.|The fresh workload, signed flows and stream timings are local. Hosted tooling, persistence and CI still need verification.|
+|Which results are public?|Both browser scenarios, signed HTTP flows, SSE updates and persistence across a redeploy passed on Render.|The stress workloads and forced failures ran on private databases. The deployed support classifier is local. Official scoring and long-term uptime are unverified.|
 
 ## Before submission
 

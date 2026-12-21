@@ -2,7 +2,7 @@
 
 [Open the demo](https://tomato-live-studio.onrender.com/) | [Local measurements](evidence/studio.json) | [First studio build on GitHub Actions](https://github.com/staticdreamio/tomato-live/actions/runs/50809837989)
 
-This section supersedes the earlier release decision below. The release branch is codex/live-studio. Main and the prior release branch remain on their previous deployments. The application role uses an isolated schema on persistent PostgreSQL. No contest entry was submitted.
+See the [release report and scorecard](studio-release.md) for final HTTPS checks and reproduction steps. This section supersedes the earlier release decision below. The release branch is codex/live-studio. Main and the prior release branch remain on their previous deployments. The application role uses an isolated schema on persistent PostgreSQL. No contest entry was submitted.
 
 |Phase|Change and reproduction|Observed result|
 |---|---|---|
@@ -70,7 +70,7 @@ Client latency starts before READY and stops at first offer observation. Server 
 |[Fanout](evidence/fanout.json)|1/25/100 readers with p95 after acknowledgment of 0.002/0.027/0.084 s. Another order dispatched during each wave.|One movement per group. Monotonic client clock includes scheduling, and a frame could arrive before the HTTP acknowledgment. No public stress.|
 |[SQL](evidence/plans.txt)|Job, pressure, free supply and nearest took 0.061, 0.600, 0.927 and 2.035 ms respectively. GiST geo used.|Single synthetic all-local sample. No planner guarantee.|
 
-## Scorecard
+## Historical scorecard
 
 Local checks below use python local.py -m pytest -qs unless a script is named. See [suite extract](evidence/checks.txt). Live refers only to the pre-existing preview. No candidate deployment, remote writes, provider spending, CI run or submission occurred. Weights are planning assumptions.
 
@@ -90,7 +90,7 @@ Local checks below use python local.py -m pytest -qs unless a script is named. S
 |Surge|Pass test_cross_radius and test_surge_and_stale|Remote untested. Fallback cap policy provisional.|
 |Rate limiting|Pass multiprocess_check.py, test_tracking_support|Remote untested. Shared SQL required across processes.|
 
-## Release decision
+## Historical release decision
 
 Hold the existing deployment. Inspect provider and hosting settings privately. Verify the active workflow, Compose with two workers, upgrade and persisted restart on staging. Check a clean mobile browser, cold start, buffering, support mode and alerts. On a dedicated HTTPS origin with matching BASE_URL, ADMIN_TOKEN and WEBHOOK_SECRET use python verify_live.py followed by python demo.py timeout. A random demo longitude reduces collisions but cannot guarantee isolation on a shared instance. Keep a named monitoring owner through January. Rehearsal and dashboard confirmation remain human tasks. The three-line draft is 250 characters including two LF separators.
 
