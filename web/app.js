@@ -1,0 +1,524 @@
+import { icon } from './icons.js';
+import { displayMap } from './map.js';
+
+const $ = id => document.getElementById(id);
+const menu = [
+  { name: 'Margherita pizza', shop: 'Pali Pizza Co.', price: 349 },
+  { name: 'Paneer burger', shop: 'Bandra Buns', price: 249 },
+  { name: 'Chicken biryani', shop: 'Biryani House', price: 399 }
+];
+const currency = amount => '₹' + amount.toLocaleString('en-IN');
+const stepNames = ['Placed','Paid','Ready','Assigned','Picked up','Delivered'];
+const stepIcons = ['bag','payment','shop','helmet','box','house'];
+const stages = { PLACED:0, ACCEPTED:1, READY:2, PICKED_UP:4, DELIVERED:5 };
+const labels = {PLACED:'Placed', ACCEPTED:'Preparing', READY:'Ready', PICKED_UP:'In transit', DELIVERED:'Delivered', CANCELLED:'Cancelled'};
+const logTitles = {...labels, ACCEPTED:'Restaurant accepted', paid:'Mock payment confirmed', offered:'Offer sent', assigned:'Rider assigned', expired:'Offer expired', no_candidate:'No eligible rider', PICKED_UP:'Picked up'};
+const defaultState = () => ({item:0,quantity:1,scenario:'standard',messages:[],events:[],offer:null,first:null,key:crypto.randomUUID(),progress:0});
+const storageKey='tomato-demo-v1';
+function restore(){
+  try { return JSON.parse(sessionStorage.getItem(storageKey)) || defaultState(); }
+  catch { return defaultState(); }
+}
+let state=restore();
+let auto=false, busy=false, nextAt=0, polling=false, asking=false, refreshing=false;
+let connected=false, stream=null, timeOffset=0, awaitingRejection=false;
+let heartbeat;
+const store=()=>{try {sessionStorage.setItem(storageKey, JSON.stringify(state));} catch {/* Storage may be disabled. */}};
+const customer = () => state.group?.customers[0];
+const riderIndex = () => state.group?.riders.findIndex(a=>a.id===state.order?.rider_id) ?? -1;
+const orderPath = () => '/api/orders/'+state.order.id;
+const riderPath = index => '/api/riders/'+state.group.riders[index].id;
+const terminal = () => ['DELIVERED','CANCELLED'].includes(state.order?.status);
+const secondsLeft = () => Math.max(0, Math.ceil((Date.parse(state.offer.deadline) - Date.now() - timeOffset)/1000));
+const riderName = index => index===0?'Rider A':'Rider B';
+
+function toast(message=''){
+  $('error').textContent=message;
+  $('error').hidden=!message;
+}
+function fail(error) {
+  auto=false;
+  toast(error.message || 'Unable to reach the service. Retry the step or reset this demo.');
+  render();
+}
+
+async function request(path, actor, body, headers={}) {
+  if (actor) headers.Authorization='Bearer '+actor.token;
+  if (body!=null) headers['Content-Type']='application/json';
+  const response=await fetch(path,{
+    method:body===undefined?'GET':'POST', headers, signal:AbortSignal.timeout(16000),
+    body:body==null?undefined:JSON.stringify(body)
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok){
+    const text=response.status===429 ?
+      'Limit reached. Try again in '+response.headers.get('Retry-After')+' seconds.' :
+      [401,403,404].includes(response.status) ?
+        'This demo session is unavailable. Reset to start a fresh order.' :
+        (result.error?.message || 'Service unavailable')+'. Retry or reset the demo.';
+    throw Object.assign(new Error(text),{status:response.status});
+  }
+  if(path.endsWith('/offers') && response.headers.has('date')){
+    timeOffset=Date.parse(response.headers.get('date'))+500-Date.now();
+  }
+  return result;
+}
+async function health(){
+  let ok=false;
+  try {ok=(await request('/health')).worker;} catch { /* Status is shown below. */ }
+  $('connection').textContent=ok?'System online':'Reconnecting';
+  $('connection').className='connection '+(ok?'online':'offline');
+}
+
+function openModal(title, html){
+  $('modal-title').textContent=title;
+  $('contents').innerHTML=html;
+  $('modal').showModal();
+}
+$('close').onclick=()=>$('modal').close();
+$('modal').onclick=e=>{if(e.target===$('modal'))$('modal').close()};
+$('help').onclick=()=>openModal('How the demo works',`
+  <p>Select a meal and run an automated delivery, or use the order button to advance one step at a time.</p>
+  <p><b>Standard</b> assigns the closest rider. <b>Rider timeout</b> lets the first offer expire after 30 seconds before a second rider takes over. Offer clocks keep running while automation is paused.</p>
+  <p>The map is a schematic of Bandra. Positions are simulated and sent to the live service. The ETA uses straight-line distances and a pickup allowance.</p>
+  <p>Each run has its own test accounts. No real payment or delivery occurs. Reset to start another order.</p>`);
+$('menu').onclick=()=>{
+  openModal('Choose a meal',menu.map((item,index)=>`
+    <button class="menu-option ${state.item===index?'selected':''}">
+      <span class="picture" style="background-position:${index*50}% center"></span>
+      <span><b>${item.name}</b><small>${item.shop} · ${currency(item.price)}</small></span>
+      ${state.item===index?icon('check'):''}
+    </button>`).join(''));
+  document.querySelectorAll('.menu-option').forEach((button,i)=>{
+    button.onclick=()=>{state.item=i;state.quantity=1;$('modal').close();store();render()};
+  });
+};
+$('more').onclick=()=>{state.quantity++;store();render()};
+$('less').onclick=()=>{state.quantity--;store();render()};
+$('scenario').onchange=e=>{state.scenario=e.target.value;store();render()};
+
+function view(name){
+  const demo=name==='demo';
+  $('title').textContent=demo?'Delivery simulator':'Activity';
+  $('demo').hidden=!demo;
+  $('activity').hidden=demo;
+  document.querySelectorAll('nav button').forEach(button=>{
+    if(button.dataset.view===name)button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  });
+  if(!demo)refreshLog();
+  window.scrollTo({top:0,behavior:'instant'});
+}
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));
+
+function drawLog(){
+  $('log-info').textContent=state.order?
+    'Order #'+state.order.id.slice(-6).toUpperCase()+' · Times in your time zone':
+    'Start a delivery to see order, payment and dispatch events here.';
+  const rows=state.events.map(event=>{
+    const row=document.createElement('li');
+    const stamp=document.createElement('time');
+    stamp.textContent=new Date(event.at).toLocaleTimeString(undefined,{hour12:false});
+    const details=document.createElement('div');
+    const title=document.createElement('b');
+    title.textContent=logTitles[event.kind] || event.kind;
+    const rider=state.group.riders.findIndex(r=>r.id===event.detail?.r);
+    const meta=document.createElement('small');
+    if(rider!==-1){
+      const m=event.detail.meters;
+      meta.textContent=riderName(rider)+(m!=null?' · '+(m/1000).toFixed(2)+' km from pickup':'');
+    }
+    details.append(title,meta);
+    row.append(stamp,details);
+    return row;
+  });
+  $('events').replaceChildren(...rows.reverse());
+}
+async function refreshLog(){
+  if(!state.order)return;
+  const run=state;
+  try{
+    const {events}=await request('/demo/orders/'+run.order.id+'/events',customer());
+    if(state!==run || events.length<run.events.length)return;
+    run.events=events;
+    store();drawLog();
+  }catch(err){
+    if(run===state&&!$('activity').hidden)$('log-info').textContent=err.message;
+  }
+}
+
+function drawMessages(){
+  const box=$('messages');
+  const bottom=box.scrollHeight-box.scrollTop-box.clientHeight<20;
+  box.replaceChildren(...state.messages.map(({text,type})=>{
+    const p=document.createElement('p');
+    p.textContent=text;
+    p.className=type;
+    return p;
+  }));
+  $('mode').textContent=asking?'Checking…':(state.mode?state.mode[0].toUpperCase()+state.mode.slice(1)+' tools':'');
+  $('ask').querySelector('button').disabled=asking;
+  document.querySelectorAll('.prompts button').forEach(b=>b.disabled=asking);
+  if(bottom||asking)box.scrollTop=box.scrollHeight;
+}
+async function ask(question) {
+  if(asking||!question.trim())return;
+  if(!state.order){
+    state.messages=[{text:'Place an order to ask about its location or delivery time.',type:'hint'}];
+    drawMessages();
+    return;
+  }
+  const run=state;
+  state.messages=state.messages.filter(m=>m.type!=='hint').slice(-6);
+  state.messages.push({text:question,type:'user'});
+  asking=true;
+  drawMessages();
+  try {
+    const data=await request('/api/support/ask',customer(),{question,order_id:run.order.id});
+    if(state!==run)return;
+    run.messages.push({type:'reply',text:data.answer});
+    run.mode=data.mode;
+  } catch(err) {
+    if(run===state)run.messages.push({type:'hint',text:err.message});
+  } finally {
+    if(run===state){
+      asking=false; store();drawMessages();
+      $('messages').scrollTop=$('messages').scrollHeight;
+    }
+  }
+}
+$('ask').onsubmit=event=>{
+  event.preventDefault();
+  if(asking)return;
+  ask($('question').value.trim());
+  $('question').value='';
+};
+document.querySelectorAll('.prompts button').forEach(b=>b.onclick=()=>ask(b.textContent));
+
+function action(){
+  const order=state.order;
+  if(!order)return ['Place order','Manual mode · Simulated payment'];
+  if(terminal())return ['Start a new order','This simulation has ended.'];
+  if(!order.paid)return ['Pay '+currency(order.total/100),'Simulated payment · No charge'];
+  if(order.status==='PLACED')return ['Accept order','Restaurant · Confirm the order'];
+  if(order.status==='ACCEPTED')return ['Mark ready','Restaurant · Send to dispatch'];
+  const rider=riderIndex();
+  if(rider<0){
+    if(!state.offer)return ['Finding a rider…','Searching for an available rider',true];
+    const remaining=secondsLeft();
+    if(!remaining)return ['Reassigning…','Waiting for the next offer',true];
+    if(state.offer.index===0 && state.scenario==='timeout' && !state.lateCode)
+      return ['Rider A · '+remaining+'s left','Waiting for the first offer to expire',true];
+    return ['Accept as '+riderName(state.offer.index),'Offer expires in '+remaining+'s'];
+  }
+  const label=riderName(rider)+' · ';
+  if(state.progress<1){
+    const where=order.status==='READY'?'pickup':'customer';
+    return ['Move toward '+where,label+Math.round(100*state.progress)+'% of this leg'];
+  }
+  if(order.status==='READY')return ['Pick up order',label+'At the restaurant'];
+  return ['Confirm delivery',label+'At the customer'];
+}
+
+function render() {
+  const order=state.order;
+  const assigned=riderIndex()>=0;
+  const locked=!!state.group||busy||auto;
+  const item=menu[state.item];
+  $('item-name').textContent=item.name;
+  $('price').textContent=currency(item.price)+(locked?' each':'');
+  $('photo').style.backgroundPosition=state.item*50+'% center';
+  $('restaurant').textContent=item.shop;
+  $('quantity').textContent=(locked?'× ':'')+state.quantity;
+  $('quantity').parentNode.classList.toggle('locked',locked);
+  $('menu').hidden=locked;
+  $('less').disabled=state.quantity===1||locked;
+  $('more').disabled=state.quantity>=9||locked;
+  $('total').textContent=currency(order?order.total/100:item.price*state.quantity);
+  $('scenario').value=state.scenario;
+  $('scenario-label').textContent=$('scenario').selectedOptions[0].textContent;
+  $('scenario').disabled=locked;
+  $('run').disabled=busy&&!auto;
+  const runLabel=auto?'Pause demo':terminal()?'Run again':order?'Resume demo':'Run live demo';
+  if($('run').textContent.trim()!==runLabel)$('run').innerHTML=icon(auto?'pause':'play')+runLabel;
+  $('reset').disabled=busy;
+  $('order-title').textContent=order?'Order #'+order.id.slice(-6).toUpperCase():'Order details';
+  $('status').className='pill'+(terminal()?' done':order?' running':'');
+  $('status').textContent=!order?'Draft':order.status==='PLACED'&&order.paid?'Paid':
+    order.status==='READY'?(assigned?'Assigned':state.offer?'Offered':'Ready'):labels[order.status];
+  const [text,note,blocked]=action();
+  const label=busy?'Working…':text;
+  $('step').disabled=busy||auto||blocked===true;
+  if($('step').textContent!==label)$('step').innerHTML=label+icon(blocked?'clock':terminal()?'reset':'arrow');
+  $('next').textContent=note;
+  const stage=order?(order.status==='READY'&&assigned?3:order.status==='PLACED'&&order.paid?1:stages[order.status]):-1;
+  if($('steps').dataset.stage!==String(stage)){
+    $('steps').dataset.stage=stage;
+    $('steps').innerHTML=stepNames.map((name,i)=>{
+      const done=stage>i||stage===5;
+      return '<li class="'+(done?'complete':stage===i?'current':'')+'">'+icon(done?'check':stepIcons[i])+name+'</li>';
+    }).join('');
+  }
+  $('stream').classList.toggle('online',connected&&!terminal());
+  $('stream').textContent=terminal()?labels[order.status]:connected?'Live tracking':order?'Connecting…':'Ready to start';
+  $('progress-text').textContent=!order?'':terminal()?'':assigned?riderName(riderIndex())+' · '+(state.order.status==='READY'?'To restaurant':'To customer'):
+    state.offer?riderName(state.offer.index)+' · '+secondsLeft()+'s left':labels[order.status];
+  $('expiry').hidden=!state.lateCode;
+  $('expiry').textContent=state.lateCode?riderName(state.first.index)+' timed out · Late acceptance rejected (HTTP '+state.lateCode+')':'';
+  displayMap(state,riderIndex());
+}
+
+
+function applyOrder(incoming) {
+  const current=state.order;
+  if(terminal() && incoming.status!==current.status)return;
+  if(current && (incoming.id!==current.id || (current.paid&&!incoming.paid) ||
+    (current.rider_id&&!incoming.rider_id) || stages[incoming.status]<stages[current.status]))return;
+  if(current?.location&&incoming.location&&Date.parse(incoming.location.seen)<Date.parse(current.location.seen))return;
+  const newStage=!current || current.status!==incoming.status || current.rider_id!==incoming.rider_id || current.paid!==incoming.paid;
+  if(current?.status==='READY'&&incoming.status==='PICKED_UP')state.progress=0;
+  state.order={...current,...incoming};
+  const rider=riderIndex();
+  if(rider>=0 && !current?.rider_id)state.origin=state.group.positions[rider];
+  // Reconcile the schematic route with the last server-confirmed location after a reconnect.
+  if(rider>=0 && incoming.location && state.origin){
+    const pickingUp=incoming.status==='READY';
+    const start=pickingUp ? state.origin : state.group.shop;
+    const end=pickingUp ? state.group.shop : state.group.dropoff;
+    const {lat,lng}=incoming.location;
+    const length=Math.hypot(end.lat-start.lat,end.lng-start.lng);
+    const fraction=Math.hypot(lat-start.lat,lng-start.lng)/length;
+    const progress=Math.min(1,Math.round(fraction*1000)/1000);
+    if(progress>=state.progress){
+      state.progress=progress;
+      state.group.positions[rider]={lat,lng};
+    }
+  }
+  if(terminal()){state.order.location=null; state.order.eta_seconds=0;}
+  if(incoming.rider_id)state.offer=null;
+  if(newStage)refreshLog();
+  store();render();
+}
+async function track(run){
+  stream?.abort();
+  const ctrl=new AbortController();
+  stream=ctrl;
+  while(run===state && !terminal() && !ctrl.signal.aborted){
+    try{
+      const response=await fetch(orderPath()+'/track',{
+        headers:{Authorization:'Bearer '+customer().token,Accept:'text/event-stream'},signal:ctrl.signal
+      });
+      if(!response.ok)throw new Error('No stream');
+      const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let pending='';
+      while(!ctrl.signal.aborted){
+        const msg=await reader.read();
+        if(run!==state||msg.done)break;
+        pending+=msg.value;
+        const frames=pending.split(/\r?\n\r?\n/);
+        pending=frames.pop();
+        for(const frame of frames){
+          const content=frame.split(/\r?\n/).find(l=>l.startsWith('data:'));
+          if(!content)continue;
+          connected=true;
+          applyOrder(JSON.parse(content.slice(5)));
+        }
+      }
+    }catch{/* A fresh snapshot is returned on reconnect. */}
+    if(ctrl.signal.aborted||state!==run)return;
+    connected=false;render();
+    if(!terminal())await new Promise(done=>setTimeout(done,1600));
+  }
+}
+
+async function snapshot(){
+  if(refreshing||!state.order)return;
+  const run=state;
+  refreshing=true;
+  try {
+    const data=await request(orderPath(),customer());
+    if(run===state)applyOrder(data);
+  } finally {refreshing=false;}
+}
+
+async function ping(i,point=state.group.positions[i]){
+  const run=state;
+  await request(riderPath(i)+'/location',run.group.riders[i],point);
+  if(run===state){
+    run.group.positions[i]=point;
+    store();
+  }
+}
+async function pingAll(){
+  const run=state;
+  if(!run.order||terminal()||busy||heartbeat)return;
+  const i=riderIndex();
+  try{
+    heartbeat=i===-1 ? Promise.all([ping(0),ping(1)]) : ping(i);
+    await heartbeat;
+  }catch(err){if(run===state)fail(err)}
+  finally{heartbeat=null;}
+}
+const acceptOffer=offer=>request(riderPath(offer.index)+'/offers/'+offer.offer_id+'/accept',state.group.riders[offer.index],null);
+
+async function poll(){
+  const run=state;
+  if(polling||busy||run.order?.status!=='READY'||riderIndex()!==-1)return;
+  polling=true;
+  try{
+    const results=await Promise.all(run.group.riders.map((person,i)=>request(riderPath(i)+'/offers',person)));
+    if(run!==state||riderIndex()!==-1||busy)return;
+    const offers=results.flatMap((result,index)=>result.offers.map(f=>({...f,index})));
+    const offer=offers.find(f=>f.order_id===state.order.id);
+    if (!offer) {
+      if (state.offer && !secondsLeft()){state.offer=null;refreshLog();render();}
+      return;
+    }
+    if(offer.offer_id===run.offer?.offer_id)return;
+    if(!run.first)run.first=offer;
+    if(offer.offer_id!==run.first.offer_id&&!run.lateCode){
+      awaitingRejection=true;
+      try{
+        const accepted=await acceptOffer(run.first);
+        if(run===state)applyOrder(accepted);
+        return;
+      }catch(err){
+        if(err.status!==409)throw err;
+        if(run!==state)return;
+        run.lateCode=err.status;
+      }
+      await ask('Why is my order delayed?');
+      if(run!==state)return;
+    }
+    run.offer=offer;
+    nextAt=Date.now()+1800;
+    refreshLog();store();render();
+  }catch(err){if(state===run)fail(err)}
+  finally{polling=false;awaitingRejection=false;}
+}
+
+async function move(status,actor){
+  const next=await request(orderPath()+'/status',actor,{status});
+  applyOrder(next);
+}
+
+async function advance(){
+  if(busy||awaitingRejection||action()[2])return;
+  busy=true;toast();render();
+  let delay=1750;
+  try{
+    // Never let a keep-alive overwrite a subsequent position update.
+    if(heartbeat)await heartbeat;
+    if(!state.group){
+      state.group=await request('/demo/session',null,null);
+      store();
+    }
+    const {group,order}=state;
+    const shop=group.restaurants[0];
+    const rider=riderIndex();
+    if(!order){
+      const data=await request('/api/orders',customer(),{
+        restaurant_id:shop.id,
+        items:[{quantity:state.quantity,unit_price:menu[state.item].price*100}],
+        dropoff:group.dropoff
+      },{'Idempotency-Key':state.key});
+      state.messages=[];drawMessages();
+      applyOrder(data);track(state);
+    }else if(!order.paid){
+      await request('/demo/orders/'+order.id+'/pay',customer(),null);
+      await snapshot();
+    }else if(order.status==='PLACED'){
+      await move('ACCEPTED',shop);
+    }else if(order.status==='ACCEPTED'){
+      await Promise.all([ping(0),ping(1)]);
+      await move('READY',shop);
+      delay=700;
+    }else if(rider===-1){
+      const selected=state.offer;
+      applyOrder(await acceptOffer(selected));
+      const {stops}=await request(riderPath(selected.index)+'/route',group.riders[selected.index]);
+      if(!stops.some(s=>s.order_id===order.id))throw new Error('The order has no active stop. Refresh before continuing.');
+      if(state.messages.length===0)ask('Where is my order?');
+    }else if(state.progress<1){
+      const end=order.status==='READY'?group.shop:group.dropoff;
+      const from=group.positions[rider];
+      const progress=Math.min(1,state.progress+.25);
+      const portion=(progress-state.progress)/(1-state.progress);
+      await ping(rider,{
+        lat:from.lat+(end.lat-from.lat)*portion,
+        lng:from.lng+(end.lng-from.lng)*portion
+      });
+      state.progress=progress;
+      delay=1250;
+    }else if(order.status==='READY'){
+      await move('PICKED_UP',group.riders[rider]);
+      if(auto)ask('Where is my order?');
+    }else{
+      await move('DELIVERED',group.riders[rider]);
+      auto=false;
+      stream?.abort();connected=false;
+      if(state.messages.length)ask('Where is my order?');
+    }
+  }catch(err){
+    auto=false;
+    if(state.order)await snapshot().catch(()=>{});
+    if(err.status===409&&riderIndex()===-1&&state.order?.status==='READY')state.offer=null;
+    fail(err);
+  }finally{
+    nextAt=Date.now()+delay;busy=false;store();render();
+  }
+}
+
+function fresh(repeat=false){
+  stream?.abort(); connected=false;auto=false;asking=false;
+  const {item,quantity,scenario}=state;
+  state=repeat?{...defaultState(),item,quantity,scenario}:defaultState();
+  $('question').value='';
+  toast();store();render();drawLog();drawMessages();view('demo');
+}
+$('reset').onclick=()=>{
+  if(!state.order||terminal())return fresh();
+  const inTransit=state.order.status==='PICKED_UP';
+  openModal('Reset this delivery?',inTransit?
+    '<p>The rider has picked up this order. Finish the simulated delivery before starting a fresh order.</p><button class="button dark" id="confirm-reset">Finish and reset</button>':
+    '<p>The current order will be cancelled and the rider released.</p><button class="button dark" id="confirm-reset">Reset demo</button>');
+  auto=false;render();
+  $('confirm-reset').onclick=async()=>{
+    $('modal').close();
+    busy=true;render();
+    try{
+      if(heartbeat)await heartbeat;
+      if(state.order.status==='PICKED_UP'){
+        const rider=riderIndex();
+        await ping(rider,state.group.dropoff);
+        await move('DELIVERED',state.group.riders[rider]);
+      }else if(!terminal())await move('CANCELLED',state.group.restaurants[0]);
+    }catch(err){
+      if(![401,403,404].includes(err.status))return fail(err);
+    }finally{busy=false;render();}
+    fresh();
+  };
+};
+$('step').onclick=()=>terminal()?fresh():advance();
+$('run').onclick=()=>{
+  if(terminal())fresh(true);
+  if(!auto&&!$('activity').hidden)view('demo');
+  auto=!auto;
+  nextAt=Date.now();
+  toast();render();
+  if(auto&&action()[2]!==true)advance();
+};
+setInterval(()=>{
+  if(auto&&!busy&&!terminal()&&Date.now()>=nextAt)advance();
+  if(state.offer)render();
+},250);
+setInterval(poll,850);
+setInterval(pingAll,5000);
+setInterval(health,30000);
+setInterval(()=>{
+  if(!connected&&state.order&&!terminal()&&!busy)snapshot().catch(fail);
+},6000);
+render();drawMessages();drawLog();health();
+if(state.order&&!terminal()){
+  snapshot().then(()=>{track(state);pingAll();poll()}).catch(fail);
+}

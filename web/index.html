@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tomato Live · Delivery simulator</title>
+  <link rel="icon" href="/static/assets/tomato.svg">
+  <link rel="preload" href="/static/assets/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" type="module"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="wrap">
+      <div class="wordmark"><img alt="" src="/static/assets/tomato.svg" width="36" height="36">Tomato<span>Live</span></div>
+      <nav aria-label="Workspace">
+        <button data-view="demo" aria-current="page"><i data-icon="map"></i>Live demo</button>
+        <button data-view="activity"><i data-icon="activity"></i>Activity</button>
+        <a href="/docs" target="_blank" rel="noopener">API docs<i data-icon="external"></i></a>
+      </nav>
+      <div class="connection" id="connection" role="status">Connecting</div>
+      <button class="icon-btn" id="help" aria-label="How it works" title="How it works"><i data-icon="help"></i></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="heading">
+      <h1 id="title">Delivery simulator</h1>
+      <div class="actions">
+        <div class="select">
+          <i data-icon="branch"></i><span id="scenario-label">Standard</span><i data-icon="down"></i>
+          <select id="scenario" aria-label="Demo scenario">
+            <option value="standard">Standard</option>
+            <option value="timeout">Rider timeout</option>
+          </select>
+        </div>
+        <button class="button primary" id="run"><i data-icon="play"></i><span>Run live demo</span></button>
+        <button class="button icon-btn" id="reset" aria-label="Reset demo" title="Reset demo"><i data-icon="reset"></i></button>
+      </div>
+    </section>
+    <div class="error" id="error" role="alert" hidden></div>
+    <div class="layout" id="demo">
+      <section class="map card" aria-label="Schematic delivery map of Bandra">
+        <div class="geography" id="geography">
+          <svg id="roads" viewBox="0 0 900 540" preserveAspectRatio="none" aria-hidden="true">
+            <path id="delivery" d="M300 312 L428 280 407 203 558 166 573 220 700 170"/>
+            <path class="route" d="M300 312 L428 280 407 203 558 166 573 220 700 170"/>
+            <path id="pickup-a" class="pickup" d="M230 435L243 404 265 403 299 372 305 347 300 312"/>
+            <path id="pickup-b" class="pickup" d="M430 82L385 104 300 132 269 143 300 312"/>
+          </svg>
+          <div class="marker shop" id="shop"><div><i data-icon="shop"></i></div><span>Restaurant</span></div>
+          <div class="marker home" id="home"><div><i data-icon="house"></i></div><span>Customer</span></div>
+          <div class="marker rider" id="rider-a"><div><i data-icon="scooter"></i></div><span>Rider A</span></div>
+          <div class="marker rider" id="rider-b"><div><i data-icon="scooter"></i></div><span>Rider B</span></div>
+        </div>
+        <div class="location"><i data-icon="pin"></i>Bandra, Mumbai</div>
+        <div class="map-tools">
+          <div class="zoom">
+            <button class="icon-btn" id="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="plus"></i></button>
+            <button class="icon-btn" id="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button>
+          </div>
+          <button class="icon-btn" id="fit" title="Fit route" aria-label="Fit route"><i data-icon="focus"></i></button>
+        </div>
+        <div class="map-info"><i data-icon="clock"></i><b id="eta">Route preview</b><span id="distance"></span></div>
+      </section>
+      <section class="card order">
+        <div class="section-title">
+          <h2><i data-icon="bag"></i><span id="order-title">Order details</span></h2>
+          <span class="pill" id="status">Draft</span>
+        </div>
+        <div class="food">
+          <div class="picture" id="photo"></div>
+          <div>
+            <h3 id="item-name">Margherita pizza</h3>
+            <div id="price"></div>
+            <button id="menu">Change item<i data-icon="down"></i></button>
+          </div>
+          <div class="quantity">
+            <button class="icon-btn" id="less" aria-label="Remove one"><i data-icon="minus"></i></button>
+            <b id="quantity">1</b>
+            <button class="icon-btn" id="more" aria-label="Add one"><i data-icon="plus"></i></button>
+          </div>
+        </div>
+        <div class="addresses">
+          <div><i data-icon="shop"></i><div><small>Pickup</small><b id="restaurant">Pali Pizza Co.</b></div></div>
+          <div><i data-icon="house"></i><div><small>Drop-off</small><b>Linking Road, Bandra West</b></div></div>
+        </div>
+        <div class="checkout">
+          <div class="total"><span>Order total</span><strong id="total"></strong></div>
+          <button id="step" class="button dark"></button>
+          <div class="note" id="next" aria-live="polite">Manual mode · Simulated payment</div>
+        </div>
+      </section>
+      <section class="card progress">
+        <div class="section-title">
+          <h2><i data-icon="route"></i>Delivery progress</h2>
+          <button class="quiet" data-view="activity">View activity<i data-icon="arrow"></i></button>
+        </div>
+        <ol id="steps"></ol>
+        <div class="progress-foot"><span id="stream">Ready to start</span><span id="progress-text" aria-live="polite"></span></div>
+        <div id="expiry" hidden></div>
+      </section>
+      <section class="card support">
+        <div class="section-title">
+          <h2><i data-icon="chat"></i>Order support</h2>
+          <span id="mode"></span>
+        </div>
+        <div id="messages" role="log"></div>
+        <div class="prompts">
+          <button>Where is my order?</button><button>Why is it delayed?</button>
+        </div>
+        <form id="ask">
+          <input id="question" aria-label="Ask about this order" placeholder="Ask about your order…" maxlength="500" required>
+          <button class="icon-btn" aria-label="Send question"><i data-icon="send"></i></button>
+        </form>
+      </section>
+    </div>
+    <section id="activity" class="card" hidden>
+      <div class="section-title"><h2><i data-icon="activity"></i>Order events</h2>
+        <button class="quiet" data-view="demo"><i data-icon="back"></i>Back to demo</button>
+      </div>
+      <p id="log-info"></p>
+      <ol id="events"></ol>
+    </section>
+    <footer><span>Tomato Live · Simulation environment</span><a href="/docs" target="_blank" rel="noopener">API docs<i data-icon="external"></i></a></footer>
+  </main>
+  <dialog id="modal">
+    <div class="section-title"><h2 id="modal-title"></h2><button class="icon-btn" aria-label="Close" id="close"><i data-icon="x"></i></button></div>
+    <div id="contents"></div>
+  </dialog>
+  <noscript>Turn on JavaScript to run the delivery simulator.</noscript>
+</body>
+</html>

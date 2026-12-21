@@ -1,5 +1,10 @@
 name: integration
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 3 * * 1'
 permissions:
   contents: read
 jobs:
@@ -19,9 +24,50 @@ jobs:
           sudo apt-get install -y postgresql postgresql-contrib
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
       - run: ruff check .
+      - run: ruff format --check .
       - run: python local.py -m pytest -q
       - run: python local.py recovery
+      - run: python local.py multiprocess_check.py
       - run: python local.py simulate.py
+      - name: Extended private scenarios
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/codex/live-studio'
+        run: |
+          for mode in fault hotspot fanout eval; do
+            python local.py simulate.py "$mode"
+          done
       - name: PostgreSQL startup diagnostics
         if: failure()
         run: grep -E 'FATAL:|PANIC:|could not bind|could not create lock' pg-55432.log || true
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Start Compose with two dispatch workers
+        run: |
+          umask 077
+          for name in POSTGRES_PASSWORD JWT_SECRET WEBHOOK_SECRET; do
+            echo "$name=$(openssl rand -hex 32)" >> .env
+          done
+          echo ENABLE_EVAL=1 >> .env
+          docker compose up --build -d --scale worker=2
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 localhost:8765/health
+      - run: python -m pip install playwright==1.55.0
+      - run: python -m playwright install chromium --only-shell
+      - run: python ci/browser.py
+      - name: Confirm the delivered orders survived a container replacement
+        run: |
+          docker compose up --force-recreate -d --scale worker=2
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 localhost:8765/health
+          test "$(docker compose exec -T postgres psql -U tomato -Atc "select count(*) from orders where status='DELIVERED'")" = 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-screenshots
+          path: screenshots/*.png
+      - if: always()
+        run: docker compose down

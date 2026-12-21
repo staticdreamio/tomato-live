@@ -2,3 +2,5 @@
 !*.py
 !*.sql
 !requirements.txt
+!web/
+!web/**

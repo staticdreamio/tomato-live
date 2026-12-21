@@ -1,0 +1,63 @@
+const $ = id => document.getElementById(id);
+const geography = $('geography');
+const clamp = (x, max) => Math.max(-max, Math.min(max, x));
+let zoom = 1, x = 0, y = 0, drag;
+
+function position() {
+  x = clamp(x, geography.offsetWidth * (zoom - 1) / 2);
+  y = clamp(y, geography.offsetHeight * (zoom - 1) / 2);
+  geography.style.transform = 'translate(-50%, -50%) translate('+x+'px,'+y+'px) scale('+zoom+')';
+  geography.classList.toggle('pannable', zoom > 1);
+  $('zoom-in').disabled = zoom >= 2;
+  $('zoom-out').disabled = zoom <= 1;
+}
+$('zoom-in').onclick = () => { zoom += .25; position() };
+$('zoom-out').onclick = () => { zoom -= .25; position() };
+$('fit').onclick = () => { zoom = 1; position() };
+geography.onpointerdown = e => {
+  if (zoom <= 1) return;
+  geography.setPointerCapture(e.pointerId);
+  geography.classList.add('dragging');
+  drag = {x:e.clientX-x, y:e.clientY-y, id:e.pointerId};
+};
+geography.onpointermove = e => {
+  if(e.pointerId !== drag?.id) return;
+  x = e.clientX - drag.x;
+  y = e.clientY - drag.y;
+  position();
+};
+geography.onlostpointercapture = () => {
+  drag = null;
+  geography.classList.remove('dragging');
+};
+window.addEventListener('resize', position);
+position();
+
+const pickup = [$('pickup-a'),$('pickup-b')];
+const courier = [$('rider-a'),$('rider-b')];
+export function displayMap(state, riderIndex) {
+  const { order, progress, offer } = state;
+  const picked = order?.status === 'PICKED_UP';
+  const done = order?.status === 'DELIVERED';
+  const cancelled = order?.status === 'CANCELLED';
+  const active = riderIndex >= 0 ? riderIndex : offer?.index;
+  courier.forEach((marker,i) => {
+    const assigned = riderIndex === i;
+    const route = assigned && (picked || done) ? $('delivery') : pickup[i];
+    const distance = assigned ? (done ? 1 : progress) : 0;
+    const point = route.getPointAtLength(route.getTotalLength() * distance);
+    marker.style.left = 100 * point.x / 900 + '%';
+    marker.style.top = 100 * point.y / 540 + '%';
+    marker.classList.toggle('moving', distance > 0 || (assigned && picked));
+    marker.classList.toggle('active', !done && !cancelled && active === i);
+    marker.classList.toggle('inactive', done || cancelled || (riderIndex >= 0 && !assigned));
+    pickup[i].classList.toggle('active', !cancelled && !picked && !done && active === i);
+  });
+  $('shop').classList.toggle('occupied', riderIndex >= 0 && !done && !cancelled && (picked ? !progress : progress === 1));
+  $('home').classList.toggle('occupied', picked && progress === 1);
+  const eta = order?.eta_seconds;
+  $('eta').textContent = done ? 'Delivered' : cancelled ? 'Cancelled' :
+    riderIndex < 0 ? 'Route preview' : order.stale || eta == null ? 'ETA unavailable' :
+    eta === 0 && picked ? 'At drop-off' : 'ETA ' + Math.max(1,Math.ceil(eta / 60)) + ' min';
+  $('distance').textContent = '1.7 km';
+}

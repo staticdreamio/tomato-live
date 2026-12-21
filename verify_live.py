@@ -53,7 +53,18 @@ def main(local=False):
         )
     with httpx.Client(base_url=URL, timeout=120) as client:
         root = client.get("/", follow_redirects=True)
-        assert root.is_success and root.url.path == "/docs"
+        assert root.is_success and root.url.path == "/" and "Tomato Live" in root.text
+        for name in (
+            "app.js",
+            "icons.js",
+            "map.js",
+            "map.svg",
+            "styles.css",
+            "assets/menu.jpg",
+        ):
+            asset = client.get("/static/" + name)
+            assert asset.status_code == 200 and asset.content, name
+        print("Demo and six assets loaded")
         schema = client.get("/openapi.json").raise_for_status().json()
     required = {
         (method.upper(), path)

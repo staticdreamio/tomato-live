@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="540" viewBox="0 0 900 540" preserveAspectRatio="none">
+  <defs>
+    <pattern id="blocks" width="124" height="81" patternUnits="userSpaceOnUse">
+      <rect width="124" height="81" fill="#f0ede6"/>
+      <g fill="#e7e4dc">
+        <path d="M8 7h17v9h10v13H8z M43 9h9v20h-9z M65 6h23v13H72v8h-7z M102 8h16v16h-16z M68 40h12v34H68z M91 39h28v13H91z M86 60h30v14H86z M8 44h14v28H8z M30 46h18v23H37v-8h-7z"/>
+      </g>
+      <path d="M0 0H124M0 0V81M0 81H124M124 0V81M60 0V81M0 36H124" fill="none" stroke="white" stroke-width="4"/>
+      <path d="M27 36V81M60 56H124M97 0V36M39 9V36" fill="none" stroke="#fff" stroke-width="1.8"/>
+    </pattern>
+    <pattern id="p1" href="#blocks" patternTransform="rotate(-14)"/>
+    <pattern id="p2" href="#blocks" patternTransform="rotate(19) scale(.87 1.23)"/>
+    <pattern id="p3" href="#blocks" patternTransform="rotate(-25) scale(.7 .92)"/>
+    <pattern id="p4" href="#blocks" patternTransform="rotate(8) scale(.94 .68)"/>
+    <pattern id="p5" href="#blocks" patternTransform="rotate(-9) scale(1.11 1.03)"/>
+    <path id="coast" d="M194-30L181 12 183 27 172 44 174 67 159 89 149 97 130 99 124 123 110 130 105 153 96 152 87 181 83 207 98 222 106 221 110 242 122 249 119 271 126 292 111 315 118 330 103 347 96 364 108 383 121 389 127 405 145 413 151 451 125 475 115 472 109 494 81 503 83 512 62 520 55 559H-40V-30Z"/>
+    <path id="avenues" d="M206-25 244 93 254 111 300 312 305 347 299 372 273 413 264 465 271 560M88 194C138 155 206 183 259 152S330 115 385 104L553 63 654 29Q729 16 839-17M119 352 217 333 300 312 428 280 573 220 700 170 765 152 841 151 940 121M-30 518 270 450 383 403 441 388Q515 382 556 358L765 273 785 259 834 245 919 244M587-20 621 119 628 171 650 239 672 304 715 480 743 559M544 555 520 479 444 334 428 280 407 203 385 104 349-26M684 556Q654 501 673 468L753 374 780 355Q817 339 939 337M41 547 167 449 229 435 274 413 M557 166 573 220 582 243 617 340 638 394 663 448M785-15 773 97 765 152 786 259Q785 322 788 347L829 550M123 275 260 202 385 110M393 551Q364 467 354 417T349 300L330 215 302 89 266-13"/>
+    <path id="lanes" d="M114 210 146 224 192 209 229 211 260 203M152 216Q128 154 144 123L173 91 210 99 222 126M119 142 175 153 219 126 254 111M157 50 210 65 209 12M140 266 199 281 300 250M216 179 231 256 232 282 255 324M174 341 169 300 153 256 138 244M185 331 194 392 229 435 219 462M157 421 174 365 211 356 270 349 304 332M281 380 256 386 236 416M171 491 265 470M209 509 216 562M283 486 329 485 402 459 455 451 486 411 500 369M129 475 190 521 222 516 268 503M320 443 337 496 337 558M409 549 431 493 428 456 394 396M457 540 508 479 544 469 606 467 655 454 711 453M540 371 607 535M689 382 729 334 770 312 795 317M520 477 565 437 635 411M437 316 528 284 573 220M715 479 824 445 897 432M705 423 791 393M744 374 771 482 813 546M736 486 762 548M834 245 863 307 910 323M786 253 745 201 720 198 676 125 664 85 622 93M697 169 759 274M632 170 700 127 747 118 774 95M577 55 583 101 652 73 718 43 737-12M700 13 708 91 771 102M666 21 690 60M558 166 567 118 586 104 619 105M361 37 499 3M329 122 343 137 372 209 407 203 558 166 620 127M389 129 506 95 536 82 557 166 552 220 543 232M482 89 470 11M446 87 476 184 482 237 517 262 564 321 566 355M330 217 355 206 374 172M421 261 391 250 340 264M287 230 323 219 363 225 407 203M300 313 270 315 260 352 232 383 212 397 230 435M229 435 243 404 290 397M451 22 463 77 434 89 450 166M429 74 430 82 384 104M430 82 455 185M824 7 814 153 835 204 909 201M855 153 840 46 905 34M877 540 865 435 854 332M310 356 445 335 580 276"/>
+    <path id="rail" d="M817-20Q809 74 831 130L859 220Q874 265 846 334L823 423 812 560"/>
+    <path id="trees" d="M129 328l23-42 14 48-24 11zM128 135 150 104 172 107 168 132 152 146ZM260 358 271 393 281 387 295 356ZM272 90 249 43 298 34 309 81ZM512 53 559 40 550 16 505 18ZM585 259 598 289 641 272 627 238ZM706 405 748 379 732 431 691 449ZM378 456 412 446 427 486 393 499ZM596 506 606 530 576 537 569 517ZM547 317 533 290 501 308 508 334ZM275 131 280 146 306 135 301 119ZM817 267 839 268 827 300 801 304ZM193 35 203 15 212 39ZM710 1 695 35 711 63 730 51 735 10Z"/>
+  </defs>
+  <rect width="900" height="540" fill="url(#p1)"/>
+  <path fill="url(#p2)" d="M0 0H211L255 112 270 182 224 242 108 292 0 240Z"/>
+  <path fill="url(#p3)" d="M215 334 303 314 307 359 266 443 79 533 0 399Z"/>
+  <path fill="url(#p5)" d="M265 445 389 401 529 370 578 343 642 408 584 539H215Z"/>
+  <path fill="url(#p4)" d="M832 0H900V540H689L764 425 792 315 774 100Z"/>
+  <path fill="url(#p3)" d="M651 36 741 0 771 103 731 182 762 270 673 303 636 194Z"/>
+  <path fill="url(#p2)" d="M759 271 791 324 790 361 726 388 682 437 654 374 680 305Z"/>
+  <g fill="#c6dcb9">
+    <path d="M132 210Q120 174 172 175C180 166 193 167 201 188L201 214 178 224 152 229Z"/>
+    <path d="M494 123Q528 92 558 111L550 151 520 160 489 161Z"/>
+    <path d="M366 293 422 280 438 328 383 338 364 331Z"/>
+    <path d="M90 442 174 414 199 422 219 459 146 495Z"/>
+    <path d="M720 333 775 300 786 351 763 358 734 382Z"/>
+    <path d="M437 7 458 28 446 55 384 60 374 7Z"/>
+    <path d="M536 390L609 361 631 409 562 432Z"/>
+    <path d="M848 158 907 138 912 180 862 190Z"/>
+    <path d="M788 484 842 467 876 550 795 552Z"/>
+    <path d="M319 154 344 146 364 196 337 207Z"/>
+    <use href="#trees"/>
+  </g>
+  <g fill="#afd5c2"><path d="M480 342 507 328 542 339 543 355 503 373Z"/><path d="M673 94 684 111 728 79 709 58Z"/></g>
+  <g fill="none" stroke="#f8fff3" stroke-width="2.5">
+    <path d="M124 222 Q142 177 188 188 L200 204 145 219 159 175M367 335 420 286 409 323 382 290M599 365 587 388 589 421M504 129 505 146 558 125M140 449 170 479 181 431 228 476M823 467 841 509 875 530"/>
+  </g>
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <use href="#rail" stroke="#fff" stroke-width="14"/>
+    <use href="#rail" stroke="#d1cfc9" stroke-width="8"/>
+    <use href="#rail" stroke="#f5f4ed" stroke-width="6" stroke-dasharray="5 3"/>
+    <use href="#avenues" stroke="#ddd8d0" stroke-width="14"/>
+    <use href="#avenues" stroke="#fff" stroke-width="11"/>
+    <use href="#lanes" stroke="white" stroke-width="6"/>
+    <path d="M647-20 675 55Q684 102 732 98T815 60L907 45M303 314 265 326 258 366 247 381 269 414 254 443M238 8Q306 41 294 68L284 79 276 122M295 332Q320 317 323 278L312 240" stroke="#fff" stroke-width="5"/>
+    <path d="M201-25Q185 44 159 93T111 152L94 195Q109 226 119 236L126 275Q129 304 110 349T145 402L157 439Q152 462 117 482L94 511 51 538" stroke="#fff" stroke-width="7"/>
+    <path d="M333 220 372 211 407 203 558 166 621 127" stroke="#fff" stroke-width="11"/>
+    <use href="#coast" stroke="#f6eed6" stroke-width="12"/>
+    <use href="#coast" fill="#b0dfdf"/>
+    <use href="#coast" stroke="#96d0d2" stroke-width="9" opacity=".42"/>
+    <path d="M148-10Q134 38 119 71L94 82 77 122Q38 210 69 252T62 328Q46 375 83 392T93 455Q59 473 42 498" stroke="#c7e8e8" stroke-width="1.5"/>
+  </g>
+  <g font-family="Arial, sans-serif" fill="#88877f" font-size="11.5" text-anchor="middle" letter-spacing=".4">
+    <text transform="translate(166 184) rotate(-12)" fill="#618a65" font-size="10.5">Joggers</text><text x="169" y="197" fill="#618a65" font-size="10.5">Park</text>
+    <text transform="translate(590 396) rotate(-17)" fill="#618a65" font-size="11">Patwardhan Park</text>
+    <text transform="translate(48 273) rotate(-77)" fill="#4d949c" font-style="italic" font-size="15" letter-spacing="1">Arabian Sea</text>
+    <text transform="translate(517 73) rotate(-14)">14th Road</text>
+    <text transform="translate(386 405) rotate(-16)">Pali Mala Road</text>
+    <text transform="translate(253 111) rotate(72)">Carter Road</text>
+    <text transform="translate(653 246) rotate(72)">Linking Road</text>
+    <text transform="translate(726 292) rotate(-22)">Turner Road</text>
+    <text transform="translate(471 410) rotate(55)">Hill Road</text>
+    <text transform="translate(509 529) rotate(-15)">Bandra Reclamation</text>
+    <text transform="translate(741 80) rotate(-17)">SV Road</text>
+    <g font-weight="bold" font-size="14" letter-spacing="2.4" fill="#908f86">
+      <text x="258" y="195">PALI HILL</text>
+      <text x="551" y="325">BANDRA WEST</text>
+      <text x="707" y="482">BANDRA</text>
+      <text x="661" y="52">KHAR WEST</text>
+      <text x="340" y="503">RANWAR</text>
+    </g>
+  </g>
+</svg>
