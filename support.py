@@ -1,0 +1,116 @@
+import os
+import json
+import httpx
+import re
+import math
+from collections import Counter
+
+
+# Small multinomial Naive Bayes router. Labels choose read tools only.
+def words(text):
+    return re.findall("[a-z]+", text.lower())
+
+
+training = {
+    "track": "where is my order track the rider show location where is my food current delivery status how far away is the driver what is my eta when will it arrive show me the map",
+    "delay": "why is my delivery late why is the order delayed what caused this delay taking so long still waiting stuck running behind overdue why no rider yet late again what happened",
+}
+counts = {label: Counter(words(examples)) for label, examples in training.items()}
+vocabulary = set().union(*counts.values())
+
+
+def local_tools(question):
+    features = [word for word in words(question) if word in vocabulary]
+
+    def score(label):
+        freq = counts[label]
+        return sum(
+            math.log((freq[word] + 1) / (freq.total() + len(vocabulary)))
+            for word in features
+        )
+
+    calls = ["get_order"]
+    if score("delay") > score("track") or set(features).intersection(
+        {"late", "delay", "delayed", "overdue"}
+    ):
+        calls.extend(["get_delay", "get_timeline"])
+    return calls
+
+
+def answer(question, facts):
+    tools = {
+        "get_order": lambda: facts["snapshot"],
+        "get_timeline": lambda: facts["timeline"],
+        "get_delay": lambda: facts["reason"],
+    }
+    mode = "fallback"
+    calls = []
+    if os.getenv("MODEL_ENABLED") == "1":
+        try:
+            response = httpx.post(
+                os.getenv("MODEL_URL", "https://api.openai.com/v1/chat/completions"),
+                headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
+                timeout=6,
+                json={
+                    "model": os.getenv("MODEL", "gpt-4.1-mini"),
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "Select read tools for this order only. Always call get_order for location. For delays call get_delay and get_timeline.",
+                        },
+                        {"role": "user", "content": question},
+                    ],
+                    "tool_choice": "required",
+                    "tools": [
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {},
+                                    "additionalProperties": False,
+                                },
+                            },
+                        }
+                        for name in tools
+                    ],
+                },
+            )
+            response.raise_for_status()
+            selected = response.json()["choices"][0]["message"]["tool_calls"]
+            for item in selected:
+                f = item["function"]
+                if f["name"] not in tools or json.loads(f["arguments"]) != {}:
+                    raise ValueError()
+                calls.append(f["name"])
+            if calls:
+                mode = "model"
+        except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError):
+            calls = []
+    if not calls:
+        calls = local_tools(question)
+        if os.getenv("MODEL_ENABLED") != "1":
+            mode = "local"
+    results = {name: tools[name]() for name in dict.fromkeys(["get_order", *calls])}
+    s = results["get_order"]
+    msg = "Order status is " + s["status"] + ". "
+    if s["stale"]:
+        msg += "Location is stale. "
+    elif s["location"]:
+        msg += f"Rider at {s['location']['lat']:.5f}, {s['location']['lng']:.5f}. "
+    msg += (
+        f"Estimated seconds remaining {s['eta_seconds']}. "
+        if s["eta_seconds"] is not None
+        else "ETA unavailable. "
+    )
+    if "get_delay" not in results:
+        return dict(answer=msg.strip(), mode=mode, selected_tools=calls, snapshot=s)
+    msg += {
+        "UNKNOWN": "No verified delay cause.",
+        "STALE_LOCATION": "Rider updates stopped.",
+        "NO_ELIGIBLE_RIDER": "No eligible rider on the last search.",
+        "OFFER_TIMEOUT": "A rider offer expired.",
+        "PREPARATION_OVERDUE": "Preparation exceeded 15 minutes.",
+    }[results["get_delay"]]
+    return dict(answer=msg, mode=mode, selected_tools=calls, **facts)

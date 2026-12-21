@@ -1,0 +1,4 @@
+*
+!*.py
+!*.sql
+!requirements.txt

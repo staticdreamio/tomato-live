@@ -1,0 +1,10 @@
+.pg*/
+.venv/
+.env
+*.log
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+TOMATO-LIVE-SYSTEM-PROMPT.md
+
+Tomato-Live.zip

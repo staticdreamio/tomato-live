@@ -1,0 +1,39 @@
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?required}@postgres/tomato
+    JWT_SECRET: ${JWT_SECRET:?required}
+    WEBHOOK_SECRET: ${WEBHOOK_SECRET:?required}
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+  migrate:
+    <<: *app
+    command: python db.py
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *app
+    ports: ["8765:8765"]
+  worker:
+    <<: *app
+    command: python worker.py
+volumes:
+  data: {}

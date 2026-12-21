@@ -1,0 +1,629 @@
+import os
+import time
+import json
+import hmac
+import re
+import logging
+import math
+from contextlib import asynccontextmanager
+from typing import Annotated, Literal
+from fastapi import FastAPI, Request, Depends, Header, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import JSONResponse, StreamingResponse, RedirectResponse
+from starlette.exceptions import HTTPException as StarError
+from pydantic import BaseModel, Field, ValidationError
+import jwt
+from db import pool, one, key, token, uid, event, Jsonb
+from support import answer
+
+
+@asynccontextmanager
+async def lifespan(app):
+    pool.open()
+    yield
+    pool.close()
+
+
+app = FastAPI(title="Tomato Live", lifespan=lifespan)
+
+
+def check(ok, status=409, msg="Conflict"):
+    if not ok:
+        raise HTTPException(status, msg)
+
+
+def error(req, status, msg, details=None, headers=None):
+    return JSONResponse(
+        {
+            "error": {
+                "code": str(status),
+                "message": msg,
+                "details": details or {},
+                "request_id": req.state.id,
+            }
+        },
+        status_code=status,
+        headers=headers,
+    )
+
+
+@app.middleware("http")
+async def trace(req, call_next):
+    req.state.id = uid()
+    try:
+        res = await call_next(req)
+    except Exception:
+        logging.exception("request %s", req.state.id)
+        return error(req, 500, "Internal error")
+    res.headers["X-Request-ID"] = req.state.id
+    return res
+
+
+@app.exception_handler(StarError)
+async def failed(req, exc):
+    return error(req, exc.status_code, exc.detail, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(req, exc):
+    return error(
+        req, 422, "Invalid input", {"fields": [e["loc"] for e in exc.errors()]}
+    )
+
+
+def throttle(id, limit):
+    with pool.connection() as d:
+        hits = one(
+            d,
+            """insert into limits values(%s,floor(extract(epoch from now())/60),1)
+  on conflict(actor) do update set hits=case when limits.minute=excluded.minute then limits.hits+1 else 1 end,minute=excluded.minute returning hits""",
+            id,
+        )["hits"]
+    if hits > limit:
+        raise HTTPException(
+            429, "Rate limit", headers={"Retry-After": str(60 - int(time.time()) % 60)}
+        )
+
+
+def auth(
+    b: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+    ],
+):
+    check(b, 401, "Bearer required")
+    try:
+        a = jwt.decode(
+            b.credentials,
+            key,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "role"]},
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "Invalid token")
+    throttle(a["sub"], int(os.getenv("RPM", "1200")))
+    return a
+
+
+User = Annotated[dict, Depends(auth)]
+
+
+def allow(ok):
+    check(ok, 403, "Forbidden")
+
+
+def rider(a, id):
+    allow(a["role"] == "rider" and a["sub"] == id)
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/docs")
+
+
+@app.get("/health")
+def health():
+    with pool.connection() as d:
+        row = one(
+            d,
+            "select exists(select from heartbeat where seen>now()-interval '10 seconds') as worker,(select count(*) from jobs where failures>=5) as failed_jobs",
+        )
+        check(row["worker"] and not row["failed_jobs"], 503, "Worker unhealthy")
+        return row
+
+
+class Point(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class Actors(BaseModel):
+    riders: int = Field(ge=0, le=500)
+    restaurants: int = Field(ge=0, le=500)
+    customers: int = Field(ge=0, le=500)
+    near: Point
+    rider_capacity: int = Field(default=2, ge=1, le=20)
+
+
+@app.post("/api/eval/actors")
+def actors(x: Actors, request: Request):
+    check(os.getenv("ENABLE_EVAL") == "1", 404, "Disabled")
+    throttle("eval:" + request.client.host, 60)
+    result = {}
+    with pool.connection() as d:
+        for role in ["rider", "customer", "restaurant"]:
+            rows = result[role + "s"] = []
+            for _ in range(getattr(x, role + "s")):
+                id = uid()
+                item = dict(id=id, token=token(id, role))
+                d.execute(
+                    "insert into actors values(%s,%s,%s,%s,%s)",
+                    (id, role, x.rider_capacity, x.near.lat, x.near.lng),
+                )
+                if role == "rider":
+                    item["capacity"] = x.rider_capacity
+                    d.execute(
+                        "insert into slots select %s,generate_series(1,%s)",
+                        (id, x.rider_capacity),
+                    )
+                    d.execute(
+                        "insert into positions(r,lat,lng) values(%s,%s,%s)",
+                        (id, x.near.lat, x.near.lng),
+                    )
+                rows.append(item)
+    return result
+
+
+class Item(BaseModel):
+    quantity: int = Field(gt=0, le=1000, strict=True)
+    unit_price: int = Field(gt=0, le=100000000, strict=True)
+
+
+class Order(BaseModel):
+    restaurant_id: str
+    items: list[Item] = Field(min_length=1, max_length=100)
+    dropoff: Point
+
+
+def basic(o):
+    return dict(
+        id=o["id"],
+        status=o["status"],
+        total=o["total"],
+        paid=o["paid"],
+        rider_id=o["rider"],
+    )
+
+
+@app.post("/api/orders")
+def create(
+    x: Order,
+    a: User,
+    idempotency_key: Annotated[str, Header(min_length=1, max_length=150)],
+):
+    allow(a["role"] == "customer")
+    with pool.connection() as d:
+        check(
+            one(
+                d,
+                "select id from actors where id=%s and role='restaurant'",
+                x.restaurant_id,
+            ),
+            404,
+            "Restaurant missing",
+        )
+        body = x.model_dump()
+        total = sum(i.quantity * i.unit_price for i in x.items)
+        row = one(
+            d,
+            "insert into orders(id,c,s,k,payload,total) values(%s,%s,%s,%s,%s,%s) on conflict(c,k) do nothing returning id",
+            uid(),
+            a["sub"],
+            x.restaurant_id,
+            idempotency_key,
+            Jsonb(body),
+            total,
+        )
+        if row:
+            event(d, row["id"], "PLACED", actor=a["sub"])
+        o = one(
+            d, "select * from orders where c=%s and k=%s", a["sub"], idempotency_key
+        )
+        check(o["payload"] == body, 409, "Key reused with different order")
+        return dict(id=o["id"], status="PLACED", total=total, paid=False, rider_id=None)
+
+
+def order(d, id, lock=True):
+    o = one(d, "select * from orders where id=%s" + (" for update" if lock else ""), id)
+    check(o, 404, "No such order")
+    return o
+
+
+class Data(BaseModel):
+    order_id: str
+    amount: int = Field(strict=True, gt=0)
+
+
+class Payment(BaseModel):
+    id: str = Field(min_length=1, max_length=150)
+    type: Literal["payment.succeeded"]
+    data: Data
+
+
+@app.post(
+    "/api/payments/webhook",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "id": "evt_1",
+                        "type": "payment.succeeded",
+                        "data": {"order_id": "id", "amount": 12500},
+                    }
+                }
+            },
+        }
+    },
+)
+async def webhook(request: Request, x_signature: Annotated[str, Header()]):
+    raw = await request.body()
+    m = re.fullmatch(r"t=([0-9]{1,12}),v1=([a-f0-9]{64})", x_signature)
+    check(
+        m
+        and abs(time.time() - int(m[1])) <= 300
+        and hmac.compare_digest(
+            m[2],
+            hmac.digest(
+                os.environ["WEBHOOK_SECRET"].encode(),
+                m[1].encode() + b"." + raw,
+                "sha256",
+            ).hex(),
+        ),
+        401,
+        "Invalid signature",
+    )
+    try:
+        x = Payment.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(422, "Bad event")
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(pay, x)
+
+
+def pay(x):
+    with pool.connection() as d:
+        o = order(d, x.data.order_id)
+        check(
+            o["status"] == "PLACED" and not o["paid"] and x.data.amount == o["total"],
+            409,
+            "Payment mismatch or duplicate",
+        )
+        check(
+            one(
+                d,
+                "insert into payments values(%s,%s) on conflict do nothing returning id",
+                x.id,
+                o["id"],
+            ),
+            409,
+            "Replay",
+        )
+        d.execute("update orders set paid=true where id=%s", (o["id"],))
+        event(d, o["id"], "paid")
+        return {"paid": True}
+
+
+class Transition(BaseModel):
+    status: Literal[
+        "PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"
+    ]
+
+
+@app.post("/api/orders/{id}/status")
+def status(id: str, x: Transition, a: User):
+    with pool.connection() as d:
+        o = order(d, id)
+        to = x.status
+        old = o["status"]
+        shop = a["sub"] == o["s"] and a["role"] == "restaurant"
+        if to == "CANCELLED":
+            allow(
+                shop or a["role"] == "admin" or (a["sub"] == o["c"] and old == "PLACED")
+            )
+            check(old in ("PLACED", "ACCEPTED", "READY"))
+        else:
+            allow(
+                shop
+                if to in ("ACCEPTED", "READY")
+                else a["sub"] == o["rider"] and a["role"] == "rider"
+            )
+            check(
+                o["paid"]
+                and {
+                    "PLACED": "ACCEPTED",
+                    "ACCEPTED": "READY",
+                    "READY": "PICKED_UP",
+                    "PICKED_UP": "DELIVERED",
+                }.get(old)
+                == to,
+                409,
+                "Illegal transition or unpaid",
+            )
+        if to == "READY":
+            d.execute("insert into jobs(o) values(%s)", (id,))
+        if to in ("CANCELLED", "DELIVERED"):
+            d.execute(
+                "update offers set state=%s where o=%s and state in ('pending','active')",
+                ("done" if to == "DELIVERED" else "cancelled", id),
+            )
+        event(d, id, to, actor=a["sub"], previous=old)
+        return basic(
+            one(
+                d,
+                "update orders set status=%s,changed=clock_timestamp() where id=%s returning *",
+                to,
+                id,
+            )
+        )
+
+
+@app.post("/api/riders/{id}/location")
+def ping(id: str, x: Point, a: User):
+    rider(a, id)
+    with pool.connection() as d:
+        d.execute(
+            "update positions set lat=%s,lng=%s,seen=clock_timestamp() where r=%s",
+            (x.lat, x.lng, id),
+        )
+        return {"ok": True}
+
+
+@app.get("/api/riders/{id}/offers")
+def offers(id: str, a: User):
+    rider(a, id)
+    with pool.connection() as d:
+        return {
+            "offers": d.execute(
+                "select id offer_id,o order_id from offers where r=%s and state='pending' and deadline>clock_timestamp() order by created",
+                (id,),
+            ).fetchall()
+        }
+
+
+@app.post("/api/riders/{id}/offers/{offerId}/accept")
+def accept(id: str, offerId: str, a: User):
+    rider(a, id)
+    with pool.connection() as d:
+        f = one(d, "select o from offers where id=%s and r=%s", offerId, id)
+        check(f, 404, "Offer missing")
+        o = order(d, f["o"])
+        if o["rider"] == id and one(
+            d,
+            "select id from offers where id=%s and state in ('active','done')",
+            offerId,
+        ):
+            return basic(o)
+        check(o["status"] == "READY" and not o["rider"])
+        check(
+            one(
+                d,
+                "select r from positions where r=%s and seen>clock_timestamp()-interval '60 seconds' for update",
+                id,
+            ),
+            409,
+            "Offline",
+        )
+        check(
+            one(
+                d,
+                "update offers set state='active' where id=%s and state='pending' and deadline>clock_timestamp() returning id",
+                offerId,
+            ),
+            409,
+            "Expired or inactive",
+        )
+        event(d, f["o"], "assigned", r=id)
+        return basic(
+            one(d, "update orders set rider=%s where id=%s returning *", id, f["o"])
+        )
+
+
+def snapshot(id, a, owner=False):
+    with pool.connection() as d:
+        d.execute("set transaction isolation level repeatable read")
+        o = order(d, id, False)
+        allow(
+            a["sub"] == o["c"]
+            or (
+                not owner and (a["sub"] in (o["s"], o["rider"]) or a["role"] == "admin")
+            )
+        )
+        info = basic(o)
+        info.update(location=None, eta_seconds=None, batch=False, stale=False)
+        if o["status"] == "DELIVERED":
+            info["eta_seconds"] = 0
+        if o["rider"] and o["status"] in ("READY", "PICKED_UP"):
+            p = one(
+                d,
+                "select lat,lng,seen,seen<=now()-interval '60 seconds' stale from positions where r=%s",
+                o["rider"],
+            )
+            info["stale"] = p.pop("stale")
+            info["location"] = p
+            dest = o["payload"]["dropoff"]
+            shop = one(d, "select lat,lng from actors where id=%s", o["s"])
+
+            def dist(u, v):
+                return one(
+                    d,
+                    "select earth_distance(ll_to_earth(%s,%s),ll_to_earth(%s,%s)) m",
+                    u["lat"],
+                    u["lng"],
+                    v["lat"],
+                    v["lng"],
+                )["m"]
+
+            start = shop if o["status"] == "READY" else p
+            length = dist(start, dest)
+            siblings = d.execute(
+                "select id,payload from orders where rider=%s and s=%s and status=%s order by id",
+                (o["rider"], o["s"], o["status"]),
+            ).fetchall()
+            if len(siblings) == 2:
+                stops = sorted(
+                    [
+                        (
+                            dist(start, b["payload"]["dropoff"]),
+                            b["id"],
+                            b["payload"]["dropoff"],
+                        )
+                        for b in siblings
+                    ]
+                )
+                gap = dist(stops[0][2], stops[1][2])
+                if gap <= 800 and stops[0][0] + gap <= stops[1][0] + 400:
+                    info.update(batch=True, stop=1 if stops[0][1] == id else 2)
+                    if info["stop"] == 2:
+                        length = stops[0][0] + gap + 150
+            if not info["stale"]:
+                info["eta_seconds"] = math.ceil(
+                    (length + (dist(p, shop) + 300 if o["status"] == "READY" else 0))
+                    / 5
+                )
+        return info
+
+
+@app.get("/api/orders/{id}")
+def read(id: str, a: User):
+    return snapshot(id, a)
+
+
+@app.get(
+    "/api/orders/{id}/track",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+def track(id: str, a: User):
+    first = snapshot(id, a, True)
+
+    async def stream():
+        import asyncio
+        import hashlib
+        from starlette.concurrency import run_in_threadpool
+
+        prev = None
+        current = first
+        beats = 0
+        while a["exp"] > time.time():
+            data = json.dumps(current, default=str)
+            if prev != data:
+                yield f"id: {hashlib.sha256(data.encode()).hexdigest()[:20]}\nevent: snapshot\ndata: {data}\n\n"
+                prev = data
+            elif beats % 20 == 0:
+                yield ": keepalive\n\n"
+            if current["status"] in ("DELIVERED", "CANCELLED"):
+                break
+            await asyncio.sleep(0.5)
+            beats += 1
+            current = await run_in_threadpool(snapshot, id, a, True)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+class Question(BaseModel):
+    order_id: str
+    question: str = Field(min_length=1, max_length=500)
+
+
+def evidence(id, a):
+    s = snapshot(id, a)
+    with pool.connection() as d:
+        events = d.execute(
+            "select kind,at from events where o=%s order by seq desc limit 12", (id,)
+        ).fetchall()
+        late = one(
+            d,
+            "select changed<now()-interval '15 minutes' as late from orders where id=%s",
+            id,
+        )["late"]
+    kinds = [e["kind"] for e in events]
+    reason = "UNKNOWN"
+    if s["stale"]:
+        reason = "STALE_LOCATION"
+    elif s["status"] == "READY" and not s["rider_id"]:
+        if kinds[0] == "no_candidate":
+            reason = "NO_ELIGIBLE_RIDER"
+        elif "expired" in kinds:
+            reason = "OFFER_TIMEOUT"
+    elif late and s["status"] == "ACCEPTED":
+        reason = "PREPARATION_OVERDUE"
+    return dict(snapshot=s, reason=reason, timeline=events)
+
+
+@app.post("/api/support/ask")
+def ask(x: Question, a: User):
+    allow(a["role"] == "customer")
+    throttle("support:" + a["sub"], 20)
+    return answer(x.question, evidence(x.order_id, a))
+
+
+@app.get("/api/admin/delays")
+def delays(a: User):
+    from collections import Counter
+
+    allow(a["role"] == "admin")
+    with pool.connection() as d:
+        ids = d.execute(
+            "select id from orders where status not in ('DELIVERED','CANCELLED') order by changed limit 100"
+        ).fetchall()
+    rows = [evidence(i["id"], a) for i in ids]
+    return {"counts": Counter(row["reason"] for row in rows), "orders": rows}
+
+
+@app.get("/api/admin/metrics")
+def metrics(a: User):
+    allow(a["role"] == "admin")
+    with pool.connection() as d:
+        return one(
+            d,
+            """select (select count(*) from positions where seen<=now()-interval '60 seconds') stale,
+  (select count(*) from jobs where due<=now()) backlog,
+  (select count(*) from offers where state='expired') expired,
+  (select max(extract(epoch from now()-due)) from jobs where due<now()) oldest_due_seconds,
+  (select percentile_cont(.95) within group(order by extract(epoch from f.created-e.at))
+  from offers f join events e on f.o=e.o where e.kind='READY') offer_p95_seconds""",
+        )
+
+
+@app.get("/api/riders/{id}/route")
+def route(id: str, a: User):
+    """Return just this rider's active stops, ordered by recommended delivery sequence."""
+    rider(a, id)
+    with pool.connection() as d:
+        rows = d.execute(
+            "select id,s,payload from orders where rider=%s and status in ('READY','PICKED_UP') order by changed",
+            (id,),
+        ).fetchall()
+    stops = []
+    for row in rows:
+        info = snapshot(row["id"], a)
+        if info["status"] in ("READY", "PICKED_UP"):
+            stops.append(
+                dict(
+                    order_id=row["id"],
+                    restaurant_id=row["s"],
+                    dropoff=row["payload"]["dropoff"],
+                    batch=info["batch"],
+                    stop=info.get("stop", 1),
+                    status=info["status"],
+                    eta_seconds=info["eta_seconds"],
+                )
+            )
+    return {"stops": sorted(stops, key=lambda item: item["stop"])}
