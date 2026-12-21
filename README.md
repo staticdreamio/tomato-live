@@ -1,5 +1,9 @@
 # Tomato Live
 
+[Live Swagger API](https://tomato-live-staticdreamio.onrender.com/docs) · [Health](https://tomato-live-staticdreamio.onrender.com/health) · [Architecture](ARCHITECTURE.md) · [Verification](docs/coverage.md)
+
+The free demo can take about a minute to wake up. Create fresh test actors for each session. Test data is temporary. The service runs the API, worker and PostgreSQL together for this deployment.
+
 Food delivery dispatch API with atomic offer reservations, live customer tracking, signed mock payments and evidence-based support. The entry page opens Swagger. Start with the timeout demo to see a late rider rejected after the offer moves on.
 
 ## Run against an isolated database
@@ -20,7 +24,7 @@ The launcher creates a fresh database per run, starts two workers and Uvicorn on
 
 The Dockerfile's preview stage launches the API and worker together on PORT. For persistent storage, provide DATABASE_URL pointing to a PostgreSQL service with cube and earthdistance. Alternatively, setting DISPOSABLE_PREVIEW=1 without DATABASE_URL starts a private socket-only PostgreSQL instance inside the container. This preview loses state on instance replacement or spin-down. Use synthetic test data only. Render's free tier can sleep after inactivity, so allow for cold starts. Set JWT_SECRET, WEBHOOK_SECRET and ENABLE_EVAL on the host. Never put actual secrets into source control.
 
-To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment and run `python demo.py`. Set ADMIN_TOKEN for authenticated checks of both admin endpoints. The demo checks the documentation, health, payment replay, every customer and rider operation, a live SSE location update and both support questions.
+To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment and run `python demo.py`. Set ADMIN_TOKEN for authenticated checks of both admin endpoints. The demo checks the documentation, health, payment replay, every customer and rider operation, a live SSE location update and both support questions. Run `python verify_live.py` with these settings to enforce complete OpenAPI coverage against an HTTPS origin you control. A sample CI workflow is included in docs/integration.yml.example.
 
 ## Persistent deployment
 

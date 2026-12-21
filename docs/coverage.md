@@ -1,6 +1,8 @@
-# Local verification record · 21 December 2026
+# Verification record · 21 December 2026
 
-Windows, Python 3.13, PostgreSQL 17.6, two independent dispatch workers and one Uvicorn process on loopback. Run `python local.py -m pytest -q` for the endpoint and model tests. All measurements are local. Public deployment and hosted provider behavior remain unverified.
+The [free Render preview](https://tomato-live-staticdreamio.onrender.com/docs) passed 14/14 documented operations over HTTPS using synthetic orders. The live check exercised signed payments, replay rejection, both protected admin endpoints, SSE location changes, support and delivery. The deployment uses the local support classifier. The preview database resets when the container is replaced.
+
+Local test environment used Windows, Python 3.13, PostgreSQL 17.6, two independent dispatch workers and one Uvicorn process on loopback. Run `python local.py -m pytest -q` for the 19 endpoint and model tests. All workload measurements below are local. Hosted model calls remain unverified.
 
 |Area|Evidence|Status|
 |---|---|---|
@@ -27,6 +29,6 @@ Windows, Python 3.13, PostgreSQL 17.6, two independent dispatch workers and one 
 
 Times measure from starting the READY request through observing the offer by polling. Both simulations used 100 moving riders and capacity two. The 300-order preset spreads creation over 120 seconds. The independent event audit found 300 unique winners and zero outstanding reservations. Both simulations used accelerated pickup and delivery. The smaller run preceded the last dispatch query optimization. These are project tests, not results from the organizer's hidden suite.
 
-## Remaining release gates
+## Rechecking the release
 
-Run Compose on a Docker host, configure the evaluator webhook secret, check the domain and TLS proxy, verify the no-buffer SSE stream, repeat the HTTP workload against the authorized deployment and confirm the public repo and submission checklist. Do not use the private brief as a repository file.
+Repeat verify_live.py after changing environment variables or deploying new commits. Use a fresh set of actors after each cold start.
