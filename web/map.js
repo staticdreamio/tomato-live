@@ -13,7 +13,15 @@ function position() {
 }
 $('zoom-in').onclick = () => { zoom += .25; position() };
 $('zoom-out').onclick = () => { zoom -= .25; position() };
-$('fit').onclick = () => { zoom = 1; position() };
+export function resetMap(){
+  if(drag && geography.hasPointerCapture(drag.id))geography.releasePointerCapture(drag.id);
+  drag=null;
+  geography.classList.remove('dragging');
+  zoom=1;
+  x=y=0;
+  position();
+}
+$('fit').onclick = resetMap;
 geography.onpointerdown = e => {
   if (zoom <= 1) return;
   geography.setPointerCapture(e.pointerId);
@@ -35,6 +43,25 @@ position();
 
 const pickup = [$('pickup-a'),$('pickup-b')];
 const courier = [$('rider-a'),$('rider-b')];
+// Same straight-line distances used by the server for unbatched deliveries.
+function kilometers(a,b){
+  const rad=Math.PI/180;
+  const h=Math.sin((b.lat-a.lat)*rad/2)**2+
+    Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((b.lng-a.lng)*rad/2)**2;
+  return 2*6378.168*Math.asin(Math.min(1,Math.sqrt(h)));
+}
+
+function remaining(state,rider){
+  const {group,order}=state;
+  if(!group)return '1.7 km';
+  if(order?.status==='DELIVERED')return '0 km';
+  if(order?.status==='CANCELLED'||order?.stale)return '';
+  const {positions,shop,dropoff}=group;
+  const km=order?.status==='PICKED_UP' ? kilometers(positions[rider],dropoff) :
+    kilometers(shop,dropoff)+(rider>=0 ? kilometers(positions[rider],shop) : 0);
+  return km<1? Math.round(km*1000)+' m' : km.toFixed(1)+' km';
+}
+
 export function displayMap(state, riderIndex) {
   const { order, progress, offer } = state;
   const picked = order?.status === 'PICKED_UP';
@@ -49,6 +76,7 @@ export function displayMap(state, riderIndex) {
     marker.style.left = 100 * point.x / 900 + '%';
     marker.style.top = 100 * point.y / 540 + '%';
     marker.classList.toggle('moving', distance > 0 || (assigned && picked));
+    marker.classList.toggle('near-bottom', point.y>381);
     marker.classList.toggle('active', !done && !cancelled && active === i);
     marker.classList.toggle('inactive', done || cancelled || (riderIndex >= 0 && !assigned));
     pickup[i].classList.toggle('active', !cancelled && !picked && !done && active === i);
@@ -59,5 +87,5 @@ export function displayMap(state, riderIndex) {
   $('eta').textContent = done ? 'Delivered' : cancelled ? 'Cancelled' :
     riderIndex < 0 ? 'Route preview' : order.stale || eta == null ? 'ETA unavailable' :
     eta === 0 && picked ? 'At drop-off' : 'ETA ' + Math.max(1,Math.ceil(eta / 60)) + ' min';
-  $('distance').textContent = '1.7 km';
+  $('distance').textContent = remaining(state,riderIndex);
 }

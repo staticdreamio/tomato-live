@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { displayMap } from './map.js';
+import { displayMap, resetMap } from './map.js';
 
 const $ = id => document.getElementById(id);
 const menu = [
@@ -29,7 +29,8 @@ const riderIndex = () => state.group?.riders.findIndex(a=>a.id===state.order?.ri
 const orderPath = () => '/api/orders/'+state.order.id;
 const riderPath = index => '/api/riders/'+state.group.riders[index].id;
 const terminal = () => ['DELIVERED','CANCELLED'].includes(state.order?.status);
-const secondsLeft = () => Math.max(0, Math.ceil((Date.parse(state.offer.deadline) - Date.now() - timeOffset)/1000));
+// The HTTP Date header has second precision. Keep the display within the actual offer window.
+const secondsLeft = () => Math.min(30, Math.max(0, Math.ceil((Date.parse(state.offer.deadline) - Date.now() - timeOffset)/1000)));
 const riderName = index => index===0?'Rider A':'Rider B';
 
 function toast(message=''){
@@ -107,6 +108,7 @@ function view(name){
     else button.removeAttribute('aria-current');
   });
   if(!demo)refreshLog();
+  else $('messages').scrollTop=$('messages').scrollHeight;
   window.scrollTo({top:0,behavior:'instant'});
 }
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));
@@ -161,6 +163,34 @@ function drawMessages(){
   document.querySelectorAll('.prompts button').forEach(b=>b.disabled=asking);
   if(bottom||asking)box.scrollTop=box.scrollHeight;
 }
+function supportText({snapshot,reason,timeline=[],answer}) {
+  if(!snapshot)return answer;
+  const {status,rider_id,paid,stale,eta_seconds:eta}=snapshot;
+  const rider=state.group.riders.findIndex(actor=>actor.id===rider_id);
+  const name=rider<0?'Your rider':riderName(rider);
+  const statusText={
+    PLACED:paid?'Payment confirmed. Waiting for the restaurant to accept.':'Your order is waiting for payment.',
+    ACCEPTED:'The restaurant is preparing your order.',
+    READY:rider_id?name+' is assigned to collect your order.':'Your order is ready and waiting for a rider.',
+    PICKED_UP:name+' has picked up your order.',
+    DELIVERED:'Your order has been delivered.',
+    CANCELLED:'Your order has been cancelled.'
+  };
+  if(!statusText[status])return answer;
+  const details=[statusText[status]];
+  if(stale)details.push('Rider updates have stopped. The ETA is unavailable.');
+  else if(eta!=null && status!=='DELIVERED'){
+    if(eta===0)details.push('Your rider is at the drop-off.');
+    else details.push('Estimated arrival in '+Math.ceil(eta/60)+' min.');
+  }
+  if(reason==='OFFER_TIMEOUT')details.push('A rider offer expired.');
+  if(reason==='NO_ELIGIBLE_RIDER')details.push('No eligible rider was available in the last search.');
+  if(reason==='PREPARATION_OVERDUE')details.push('Preparation has taken over 15 minutes.');
+  if(reason==='UNKNOWN')details.push('There is no confirmed cause of delay right now.');
+  if(reason!=='OFFER_TIMEOUT' && timeline.some(event=>event.kind==='expired'))
+    details.push('An earlier rider offer expired.');
+  return details.join(' ');
+}
 async function ask(question) {
   if(asking||!question.trim())return;
   if(!state.order){
@@ -176,7 +206,7 @@ async function ask(question) {
   try {
     const data=await request('/api/support/ask',customer(),{question,order_id:run.order.id});
     if(state!==run)return;
-    run.messages.push({type:'reply',text:data.answer});
+    run.messages.push({type:'reply',text:supportText(data)});
     run.mode=data.mode;
   } catch(err) {
     if(run===state)run.messages.push({type:'hint',text:err.message});
@@ -256,7 +286,7 @@ function render() {
     $('steps').dataset.stage=stage;
     $('steps').innerHTML=stepNames.map((name,i)=>{
       const done=stage>i||stage===5;
-      return '<li class="'+(done?'complete':stage===i?'current':'')+'">'+icon(done?'check':stepIcons[i])+name+'</li>';
+      return '<li class="'+(done?'complete':stage===i?'current':'')+'">'+icon(done?'check':stepIcons[i])+'<span>'+name+'</span></li>';
     }).join('');
   }
   $('stream').classList.toggle('online',connected&&!terminal());
@@ -471,6 +501,8 @@ async function advance(){
 
 function fresh(repeat=false){
   stream?.abort(); connected=false;auto=false;asking=false;
+  resetMap();
+  timeOffset=0;
   const {item,quantity,scenario}=state;
   state=repeat?{...defaultState(),item,quantity,scenario}:defaultState();
   $('question').value='';

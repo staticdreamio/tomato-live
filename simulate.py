@@ -49,21 +49,39 @@ async def main(mode, seed, output, independent=True):
     seen = set()
     poll_intervals = []
     ready_times = []
+    loop_lag = []
     service_tasks = set()
+    # Keep a bounded queue outside the HTTP connection pool. Independent
+    # rider tasks still run on their own clocks and observed latencies
+    # include any time spent waiting for a client connection.
+    concurrency = 24
+    pending = asyncio.Semaphore(concurrency)
+    queue_times = []
+    read_retries = 0
     limits = httpx.Limits(
-        max_connections=160, max_keepalive_connections=130, keepalive_expiry=15
+        max_connections=concurrency,
+        max_keepalive_connections=concurrency,
+        keepalive_expiry=3,
     )
     async with httpx.AsyncClient(base_url=URL, timeout=45, limits=limits) as client:
 
         async def call(path, actor=None, body=None, **kw):
             if actor:
                 kw.setdefault("headers", {}).update(auth(actor))
-            res = await client.request(
-                "GET" if body is None and "content" not in kw else "POST",
-                "/api/" + path,
-                json=body,
-                **kw,
-            )
+            enqueued = time.monotonic()
+            async with pending:
+                queue_times.append(time.monotonic() - enqueued)
+                if body is None and "content" not in kw:
+                    try:
+                        res = await client.get("/api/" + path, **kw)
+                    except (httpx.ReadError, httpx.RemoteProtocolError):
+                        # One retry for an idle connection closed during reuse.
+                        # Never replay a mutation on an ambiguous response.
+                        nonlocal read_retries
+                        read_retries += 1
+                        res = await client.get("/api/" + path, **kw)
+                else:
+                    res = await client.post("/api/" + path, json=body, **kw)
             if (
                 res.status_code == 409
                 and path.endswith("/accept")
@@ -132,6 +150,18 @@ async def main(mode, seed, output, independent=True):
 
         stopped = asyncio.Event()
 
+        async def measure_loop():
+            while not stopped.is_set():
+                due = time.monotonic() + 0.1
+                await asyncio.sleep(0.1)
+                loop_lag.append(max(0, time.monotonic() - due))
+
+        async def pool_wait():
+            from db import token
+
+            metrics = await call("admin/metrics", {"token": token("bench", "admin")})
+            return metrics["pool_wait_ms"]
+
         async def movement(i, r):
             rng = random.Random(seed * 1000 + i)
             due = start + rng.random()
@@ -189,6 +219,10 @@ async def main(mode, seed, output, independent=True):
                         deliveries.create_task(deliver(r, f))
                 await asyncio.sleep(2 if URL.startswith("https://") else 0.8)
 
+        isolated = os.getenv("TOMATO_ISOLATED") == "1"
+        if isolated:
+            pool_start = await pool_wait()
+        monitor = asyncio.create_task(measure_loop())
         movers = (
             [asyncio.create_task(movement(i, r)) for i, r in enumerate(riders)]
             if independent
@@ -202,7 +236,7 @@ async def main(mode, seed, output, independent=True):
                     deliveries.create_task(drive(i, r))
         finally:
             stopped.set()
-            await asyncio.gather(*movers)
+            await asyncio.gather(monitor, *movers)
         elapsed = time.monotonic() - start
         report = dict(
             mode=mode,
@@ -222,8 +256,13 @@ async def main(mode, seed, output, independent=True):
             ping_intervals=len(cadence),
             poll_seconds=percentiles(poll_intervals),
             ready_http_seconds=percentiles(ready_times),
+            loop_lag_seconds=percentiles(loop_lag),
+            http_concurrency=concurrency,
+            read_retries=read_retries,
+            client_queue_seconds=percentiles(queue_times),
         )
-        if os.getenv("TOMATO_ISOLATED") == "1":
+        if isolated:
+            report["api_pool_wait_ms_total"] = await pool_wait() - pool_start
             report["audit"] = verify(owners, output)
             try:
                 report["base"] = subprocess.check_output(
@@ -236,6 +275,8 @@ async def main(mode, seed, output, independent=True):
             latencies and observed["95"] < 2.5 and observed["99"] < 4
         )
         save(report, output)
+        if not report["within_latency_targets"] and os.getenv("GITHUB_ACTIONS"):
+            print("::warning::Offer latency exceeded the p95 or p99 target")
         assert len(done) == count and not expired
 
 

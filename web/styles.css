@@ -247,10 +247,10 @@ dialog::backdrop{background:#1a171450;backdrop-filter:blur(3px)}
   .marker>div{height:31px;width:31px;border-width:2px}
   .marker i{width:16px;height:16px}
   .rider>div{height:32px;width:32px}
+  #rider-a:not(.moving){margin-top:-11px}
   .rider i{width:24px;height:24px}
   .marker span{font-size:11px;padding:3px 6px;bottom:calc(100% + 6px)}
   .rider span{bottom:auto;top:calc(100% + 3px);padding:1px 5px;font-size:10px}
-  #rider-a span{top:auto;bottom:calc(100% + 4px)}
   .map-tools{right:9px;bottom:10px;gap:6px}
   .map-tools button{width:31px;height:31px}
   .map-tools i{width:16px;height:16px}
@@ -283,6 +283,8 @@ dialog::backdrop{background:#1a171450;backdrop-filter:blur(3px)}
   .actions{gap:6px}
   .rider span{white-space:nowrap}
   #steps li{font-size:11px}
+  #steps{margin-inline:-5px}
+  #steps li:nth-child(5) span{max-width:4em}
   .picture{width:60px;height:60px}
   .food{gap:9px}
   h3{font-size:15px}
@@ -305,4 +307,5 @@ dialog::backdrop{background:#1a171450;backdrop-filter:blur(3px)}
 #rider-a span{top:auto;bottom:calc(100% + 4px)}
 .marker.occupied{opacity:0}
 #rider-a.moving span{top:calc(100% + 4px);bottom:auto}
+#rider-a.moving.near-bottom span{top:auto;bottom:auto;left:calc(100% + 6px)}
 .prompts button:disabled{opacity:.65}

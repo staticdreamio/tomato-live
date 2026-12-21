@@ -854,6 +854,46 @@ def test_browser_sessions():
         }
 
 
+def test_concurrent_demo_groups_and_cli():
+    a, b = race(
+        lambda _: http.post(origin + "/demo/session").raise_for_status().json(), 2
+    )
+    x = (
+        http.post(
+            "eval/actors",
+            json=dict(
+                riders=1, restaurants=1, customers=1, near=a["shop"], isolated=True
+            ),
+        )
+        .raise_for_status()
+        .json()
+    )
+    groups = (a, b, x)
+
+    def start(i):
+        actors = groups[i]
+        customer, shop = actors["customers"][0], actors["restaurants"][0]
+        meal = create(customer, shop, a["dropoff"]).raise_for_status().json()
+        response = http.post(
+            origin + "/demo/orders/" + meal["id"] + "/pay", headers=auth(customer)
+        )
+        if actors is x:
+            assert response.status_code == 403
+            http.post("payments/webhook", **signed(meal)).raise_for_status()
+        else:
+            response.raise_for_status()
+        for state in ("ACCEPTED", "READY"):
+            move(meal, shop, state).raise_for_status()
+        return meal
+
+    meals = race(start, 3)
+    for group, meal in zip(groups, meals, strict=True):
+        rider = group["riders"][0]
+        assert wait(rider)[0]["order_id"] == meal["id"]
+        move(meal, group["restaurants"][0], "CANCELLED").raise_for_status()
+        assert not offers(rider)
+
+
 def test_cancelled_exhaustion():
     p, s, c, _, _ = fixture(66, 0)
     meal = ready(c, s, p)
