@@ -1,5 +1,7 @@
 x-app: &app
-  build: .
+  build:
+    context: .
+    target: application
   env_file: .env
   environment:
     DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?required}@postgres/tomato

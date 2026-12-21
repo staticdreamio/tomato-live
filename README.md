@@ -16,6 +16,12 @@ python local.py simulate.py eval
 
 The launcher creates a fresh database per run, starts two workers and Uvicorn on loopback port 8765, runs the requested Python command, audits reservations and stops the services. Run commands sequentially. It retains data under .pg for debugging. Use only on a private development machine because the test cluster trusts loopback connections on port 55432. The default simulator creates 200 orders. The eval preset schedules 300 across 120 seconds. Both use 100 riders and five-second target ping intervals. They use real HTTP and a local mock payment sender.
 
+## Free evaluation instance
+
+The Dockerfile's preview stage launches the API and worker together on PORT. For persistent storage, provide DATABASE_URL pointing to a PostgreSQL service with cube and earthdistance. Alternatively, setting DISPOSABLE_PREVIEW=1 without DATABASE_URL starts a private socket-only PostgreSQL instance inside the container. This preview loses state on instance replacement or spin-down. Use synthetic test data only. Render's free tier can sleep after inactivity, so allow for cold starts. Set JWT_SECRET, WEBHOOK_SECRET and ENABLE_EVAL on the host. Never put actual secrets into source control.
+
+To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment and run `python demo.py`. Set ADMIN_TOKEN for authenticated checks of both admin endpoints. The demo checks the documentation, health, payment replay, every customer and rider operation, a live SSE location update and both support questions.
+
 ## Persistent deployment
 
 1. Copy .env.example to .env. Set POSTGRES_PASSWORD and JWT_SECRET independently using random hex strings of at least 32 bytes each. Use a separate WEBHOOK_SECRET. For evaluation set it to the test value in the private challenge dashboard. Never reuse the mock payment secret for other purposes.
