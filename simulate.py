@@ -42,13 +42,22 @@ def payload(s, p):
     )
 
 
-async def main(mode, seed, output, independent=True):
+def private_target(url):
+    port = int(os.getenv("TEST_PORT", "8765"))
+    return os.getenv("TOMATO_ISOLATED") == "1" and url == f"http://127.0.0.1:{port}"
+
+
+async def main(mode, seed, output, independent=True, rtt_ms=0):
+    if not private_target(URL):
+        raise ValueError("Use local.py on loopback for workloads")
     count, period = (300, 120) if mode == "eval" else (200, 40)
     center = dict(lat=18.5, lng=73.8)
     cadence = []
     seen = set()
     poll_intervals = []
     ready_times = []
+    issued = []
+    ready_ack = []
     loop_lag = []
     service_tasks = set()
     # Keep a bounded queue outside the HTTP connection pool. Independent
@@ -71,6 +80,8 @@ async def main(mode, seed, output, independent=True):
             enqueued = time.monotonic()
             async with pending:
                 queue_times.append(time.monotonic() - enqueued)
+                if rtt_ms:
+                    await asyncio.sleep(rtt_ms / 2000)
                 if body is None and "content" not in kw:
                     try:
                         res = await client.get("/api/" + path, **kw)
@@ -82,6 +93,8 @@ async def main(mode, seed, output, independent=True):
                         res = await client.get("/api/" + path, **kw)
                 else:
                     res = await client.post("/api/" + path, json=body, **kw)
+                if rtt_ms:
+                    await asyncio.sleep(rtt_ms / 2000)
             if (
                 res.status_code == 409
                 and path.endswith("/accept")
@@ -100,6 +113,7 @@ async def main(mode, seed, output, independent=True):
                 customers=count,
                 near=center,
                 rider_capacity=2,
+                isolated=True,
             ),
         )
         riders = actors["riders"]
@@ -115,6 +129,7 @@ async def main(mode, seed, output, independent=True):
 
         async def create(i, c):
             await asyncio.sleep(i * period / count)
+            issued.append(time.monotonic())
             o = await call(
                 "orders", c, payload(s, center), headers={"Idempotency-Key": str(i)}
             )
@@ -123,11 +138,14 @@ async def main(mode, seed, output, independent=True):
             await call(path, s, {"status": "ACCEPTED"})
             ready[o["id"]] = time.monotonic()
             await call(path, s, {"status": "READY"})
-            ready_times.append(time.monotonic() - ready[o["id"]])
+            ready_ack.append(time.monotonic())
+            ready_times.append(ready_ack[-1] - ready[o["id"]])
 
         async def deliver(r, offer):
             nonlocal peak, expired
             id = offer["order_id"]
+            if id not in ready:
+                raise RuntimeError("Unexpected order outside the simulation")
             if id not in seen:
                 seen.add(id)
                 latencies.append(time.monotonic() - ready[id])
@@ -250,7 +268,12 @@ async def main(mode, seed, output, independent=True):
             unresolved=count - len(done),
             peak=peak,
             elapsed=elapsed,
-            drain=elapsed - (max(ready.values()) - start),
+            scheduled_seconds=period,
+            create_span_seconds=max(issued) - min(issued),
+            last_ready_seconds=max(ready_ack) - start,
+            drain=elapsed - (max(ready_ack) - start),
+            added_rtt_ms=rtt_ms,
+            profile=os.getenv("TEST_PROFILE", "default"),
             observed_seconds=percentiles(latencies),
             ping_seconds=percentiles(cadence),
             ping_intervals=len(cadence),
@@ -303,9 +326,23 @@ if __name__ == "__main__":
         default=True,
         help="schedule pings separately from pickup and delivery",
     )
+    parser.add_argument(
+        "--rtt-ms",
+        type=int,
+        default=0,
+        help="Artificial per-request round trip on private default or eval runs",
+    )
     args = parser.parse_args()
+    if not private_target(URL):
+        parser.error("Use python local.py simulate.py on an isolated loopback instance")
+    if not 0 <= args.rtt_ms <= 500 or (
+        args.rtt_ms and args.mode not in ("default", "eval")
+    ):
+        parser.error("Use 0-500 ms on default or eval")
     if args.mode in ("default", "eval"):
-        asyncio.run(main(args.mode, args.seed, args.output, args.independent))
+        asyncio.run(
+            main(args.mode, args.seed, args.output, args.independent, args.rtt_ms)
+        )
     else:
         if os.getenv("TOMATO_ISOLATED") != "1":
             parser.error("use python local.py for isolated scenarios")

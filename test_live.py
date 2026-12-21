@@ -958,3 +958,168 @@ def test_strict_audit():
     for missing in ["paid", "PICKED_UP"]:
         with pytest.raises(AssertionError):
             replay([row for row in rows if row[1] != missing], **args)
+
+
+def test_openapi_contract():
+    schema = http.get(origin + "/openapi.json").raise_for_status().json()
+    from verify_live import EXPECTED
+
+    for verb, url in EXPECTED:
+        op = schema["paths"][url][verb.lower()]
+        content = op["responses"]["200"]["content"]
+        if url.endswith("/track"):
+            assert "event: snapshot" in content["text/event-stream"]["example"]
+        else:
+            assert "$ref" in content["application/json"]["schema"], url
+        for code in ("401", "403", "404", "409", "422", "429", "503"):
+            assert (
+                "$ref" in op["responses"][code]["content"]["application/json"]["schema"]
+            )
+        assert "Retry-After" in op["responses"]["429"]["headers"]
+
+
+def test_notes_and_retry():
+    p, s, c, _, _ = fixture(53, 0)
+
+    def post(**fields):
+        return http.post(
+            "orders",
+            headers={**auth(c), "Idempotency-Key": "note"},
+            json=payload(s, p) | fields,
+        )
+
+    original = post(note="front desk").raise_for_status().json()
+    assert post(note="front desk").json() == original
+    assert post(note="lobby").status_code == 409
+    assert post().status_code == 409
+    assert post(note="a" * 501).status_code == 422
+    assert post(typo="desk").status_code == 422
+    move(original, c, "CANCELLED").raise_for_status()
+
+
+def test_no_rider_explanation():
+    p, s, c, _, _ = fixture(54, 0)
+    o = ready(c, s, p)
+    try:
+        for _ in range(60):
+            if sql("select 1 from events where o=%s and kind='no_candidate'", o["id"]):
+                break
+            time.sleep(0.1)
+        result = (
+            http.post(
+                "support/ask",
+                headers=auth(c),
+                json={
+                    "order_id": o["id"],
+                    "question": "What is slowing down my order?",
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert result["reason"] == "NO_ELIGIBLE_RIDER"
+        assert result["as_of"] and result["timeline"][0]["kind"] == "no_candidate"
+        assert result["selected_tools"] == ["get_order", "get_delay", "get_timeline"]
+    finally:
+        move(o, s, "CANCELLED").raise_for_status()
+
+
+def test_admin_pagination():
+    p, s, c, _, _ = fixture(55, 0)
+    ids = [create(c, s, p).raise_for_status().json() for _ in range(101)]
+    admin = auth({"token": token("ops", "admin")})
+    try:
+        page = http.get("admin/delays", headers=admin).raise_for_status().json()
+        assert page["total"] >= 101 and page["next_offset"] == 100
+        assert sum(page["counts"].values()) == len(page["orders"]) == 100
+        tail = (
+            http.get("admin/delays?offset=100", headers=admin).raise_for_status().json()
+        )
+        assert {i["id"] for i in ids} <= {
+            item["snapshot"]["id"] for item in page["orders"] + tail["orders"]
+        }
+        assert tail["next_offset"] is None
+        assert http.get("admin/delays?limit=101", headers=admin).status_code == 422
+    finally:
+        for o in ids:
+            move(o, c, "CANCELLED").raise_for_status()
+
+
+def test_bonus_session():
+    resp = http.post(origin + "/demo/session?preset=bonus").raise_for_status().json()
+    assert len(resp["customers"]) == 2 and len(resp["riders"]) == 1
+    assert resp["riders"][0]["capacity"] == 2 and resp["positions"][0]["lat"] == 19.096
+    assert http.post(origin + "/demo/session?preset=invalid").status_code == 422
+
+
+def test_brief_nearest_update(monkeypatch):
+    """Release a competing write at the first retry, without a sleep race."""
+    import worker
+    from psycopg.rows import dict_row
+
+    p, s, c, _, (a, b) = fixture(56, 2, 1)
+    ping(b, dict(lat=56.01, lng=12)).raise_for_status()
+    o = create(c, s, p).raise_for_status().json()
+    with (
+        psycopg.connect(os.environ["DATABASE_URL"]) as writer,
+        psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as d,
+    ):
+        writer.execute("update positions set lat=56.001 where r=%s", (a["id"],))
+        d.execute("update orders set status='READY' where id=%s", (o["id"],))
+        job = d.execute(
+            "insert into jobs(o) values(%s) returning *", (o["id"],)
+        ).fetchone()
+        delays = []
+
+        def finish(seconds):
+            delays.append(seconds)
+            writer.commit()
+
+        monkeypatch.setattr(worker.time, "sleep", finish)
+        worker.dispatch(d, job)
+        row = d.execute("select r from offers where o=%s", (o["id"],)).fetchone()
+        assert row["r"] == a["id"] and len(delays) == 1 and 0 < delays[0] <= 0.1
+        d.rollback()
+    move(o, c, "CANCELLED").raise_for_status()
+
+
+def test_only_local_workloads(monkeypatch):
+    from simulate import private_target
+    from audit import replay_export
+
+    assert private_target(origin)
+    assert not private_target("https://example.com")
+    assert not private_target(origin + "@example.com")
+    monkeypatch.delenv("TOMATO_ISOLATED")
+    assert not private_target(origin)
+    with pytest.raises(ValueError, match="Empty"):
+        replay_export(dict(rows=[], orders={}))
+    with pytest.raises(ValueError, match="assignment map"):
+        replay_export(dict(rows=[1], orders={"o": []}, expected={}))
+
+
+def test_shared_city_and_isolated_batches():
+    body = dict(
+        near={"lat": 57, "lng": 12},
+        restaurants=1,
+        customers=1,
+        riders=1,
+        rider_capacity=1,
+    )
+
+    def batch(**kw):
+        return http.post("eval/actors", json=body | kw).raise_for_status().json()
+
+    shared = batch(riders=0)
+    supply = batch(restaurants=0, customers=0)
+    groups = [shared, batch(isolated=True), batch(isolated=True)]
+    riders = [x["riders"][0] for x in [supply, *groups[1:]]]
+
+    def order_in(i):
+        group = groups[i]
+        return ready(group["customers"][0], group["restaurants"][0], body["near"])
+
+    orders = race(order_in, 3)
+    for group, r, o in zip(groups, riders, orders, strict=True):
+        assert wait(r)[0]["order_id"] == o["id"]
+        move(o, group["restaurants"][0], "CANCELLED").raise_for_status()

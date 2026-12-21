@@ -80,7 +80,7 @@ def replay(rows, caps, orders, claims, expected=None, receipts=None):
             assert state == "READY" and o not in winners and o in held
             assert held[o][0] == (data["r"], data["slot"])
         elif k == "no_candidate":
-            assert state == "READY" and o not in held
+            assert state == "READY" and o not in held and o not in winners
         else:
             assert k == "obsolete_job" and (state == "CANCELLED" or o in winners)
         if k in ("expired", "DELIVERED", "CANCELLED"):
@@ -148,11 +148,19 @@ def verify(expected=None, output=None):
         return report
 
 
+def replay_export(trace):
+    if not trace.get("orders") or not trace.get("rows"):
+        raise ValueError("Empty workload trace")
+    if not trace.get("expected"):
+        raise ValueError("No expected assignment map")
+    return replay(**trace)
+
+
 if __name__ == "__main__":
     print(
         "History verified",
         json.dumps(
-            replay(**json.loads(Path(sys.argv[1]).read_text()))
+            replay_export(json.loads(Path(sys.argv[1]).read_text()))
             if len(sys.argv) > 1
             else verify()
         ),

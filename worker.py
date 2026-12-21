@@ -1,6 +1,7 @@
 import os
 import time
 import logging
+from psycopg.errors import LockNotAvailable
 from db import pool, one, event, uid
 
 BASE = float(os.getenv("RADIUS_M", "3000"))
@@ -41,6 +42,19 @@ returning o"""
 
 
 def dispatch(d, j):
+    # The job lock predates both savepoints. If a ping owns the best
+    # position, roll back the whole attempt (including any expiry), then
+    # re-evaluate eligibility from scratch. A held row cannot stall the city.
+    try:
+        with d.transaction():
+            _attempt(d, j, skip_busy=False)
+    except LockNotAvailable:
+        time.sleep(0.04)
+        with d.transaction():
+            _attempt(d, j, skip_busy=True)
+
+
+def _attempt(d, j, skip_busy):
     o = j["o"]
     order = one(d, "select * from orders where id=%s for update", o)
     if order["status"] != "READY" or order["rider"]:
@@ -102,8 +116,9 @@ def dispatch(d, j):
                and exists(select from slots x where x.r=p.r and not exists
                    (select from offers f where f.r=x.r and f.n=x.n
                     and state in ('pending','active')))
-             order by meters,r limit 1 for update of p skip locked
-            """,
+             order by meters,r limit 1 for update of p
+            """
+            + (" skip locked" if skip_busy else " nowait"),
             center,
             center,
             radius,
@@ -174,8 +189,7 @@ def tick():
         if not j:
             return one(d, WAKE, MAX) is not None
         try:
-            with d.transaction():
-                dispatch(d, j)
+            dispatch(d, j)
         except Exception:
             logging.exception("dispatch failed")
             d.execute(

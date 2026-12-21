@@ -119,3 +119,37 @@ def test_partial_selection(selection, monkeypatch):
 )
 def test_review_delay(q):
     assert local_tools(q) == ["get_order", "get_delay", "get_timeline"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What is slowing down my order?",
+        "My expected time has passed",
+        "My food should be here by now",
+        "It was supposed to arrive ten minutes ago",
+        "What's taking my dinner so long?",
+        "Still no sign of my delivery",
+        "The ETA has already passed",
+        "What is keeping the rider?",
+        "Why hasn't my order arrived yet?",
+        "Is the rider running behind schedule?",
+    ],
+)
+def test_late_paraphrases(text):
+    assert local_tools(text) == ["get_order", "get_delay", "get_timeline"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What's my expected arrival time?",
+        "Where should I wait for the rider?",
+        "How long until it arrives?",
+        "What time should my food arrive?",
+        "Where is the driver now?",
+        "What is my order status?",
+    ],
+)
+def test_tracking_paraphrases(text):
+    assert local_tools(text) == ["get_order"]

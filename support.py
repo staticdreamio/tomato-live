@@ -13,10 +13,22 @@ def words(text):
 
 training = {
     "track": "where is my order track the rider show location where is my food current delivery status how far away is the driver what is my eta when will it arrive show me the map",
-    "delay": "why is my delivery late why is the order delayed what caused this delay taking so long still waiting stuck running behind overdue why no rider yet late again what happened",
+    "delay": "why is my delivery late why is the order delayed what caused this delay taking so long still waiting stuck running behind overdue why no rider yet late again what happened delayed overdue slow slowing supposed waiting stuck hasn't arrived behind",
 }
 counts = {label: Counter(words(examples)) for label, examples in training.items()}
 vocabulary = set().union(*counts.values())
+
+
+# Word order matters for an estimate that has already passed. A question
+# about the expected time alone is just a request for tracking.
+delay_cues = re.compile(
+    r"\b(?:slow(?:ing|ed)?(?: things)? down|running behind|still no sign|"
+    r"what(?:'s| is) keeping|(?:eta|time|window) (?:has |is )?(?:already )?(?:passed|past|over)|"
+    r"(?:should|supposed to|meant to|due to) (?:have )?(?:be|arrive|arrived|been).{0,40}(?:by now|ago)|"
+    r"(?:hasn.t|haven.t|not) (?:yet )?(?:arrived|received|delivered|here)|"
+    r"taking .{0,48}so long|been waiting|still waiting|past (?:the |my )?(?:eta|delivery time))\b",
+    re.I,
+)
 
 
 def local_tools(question):
@@ -35,7 +47,8 @@ def local_tools(question):
         question.lower(),
     )
     if (
-        delay_phrase
+        delay_cues.search(question)
+        or delay_phrase
         or score("delay") > score("track")
         or set(features).intersection({"late", "delay", "delayed", "overdue"})
     ):
@@ -103,7 +116,12 @@ def answer(question, facts):
     if {"get_delay", "get_timeline"}.intersection(calls + local_tools(question)):
         executed.extend(["get_delay", "get_timeline"])
     results = {name: tools[name]() for name in executed}
-    diagnostics = dict(mode=mode, requested_tools=requested, selected_tools=executed)
+    diagnostics = dict(
+        mode=mode,
+        requested_tools=requested,
+        selected_tools=executed,
+        as_of=facts.get("as_of"),
+    )
     s = results["get_order"]
     msg = "Order status is " + s["status"] + ". "
     if s["stale"]:

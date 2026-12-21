@@ -26,6 +26,8 @@ from pydantic import BaseModel, Field, ValidationError
 import jwt
 from db import pool, one, key, token, uid, event, Jsonb
 from support import answer
+import contracts as out
+from fastapi import Query
 
 
 # Accessed only by this process's event loop. One wake bit per reader.
@@ -74,6 +76,19 @@ app = FastAPI(
     description="Create synthetic actors first. Authorize with the relevant bearer token. Prices use integer minor units.",
     responses={
         code: {
+            "model": out.Problem,
+            **(
+                {
+                    "headers": {
+                        "Retry-After": {
+                            "description": "Seconds until the next minute window",
+                            "schema": {"type": "integer", "minimum": 1},
+                        }
+                    }
+                }
+                if code == 429
+                else {}
+            ),
             "description": message,
             "content": {
                 "application/json": {
@@ -91,7 +106,11 @@ app = FastAPI(
         for code, message in [
             (401, "Invalid token"),
             (403, "Forbidden"),
+            (404, "Resource missing"),
+            (405, "Method not allowed"),
             (409, "Conflict"),
+            (500, "Internal error"),
+            (503, "Service unavailable"),
             (422, "Invalid input"),
             (429, "Rate limit"),
         ]
@@ -218,7 +237,7 @@ def root():
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-@app.get("/health")
+@app.get("/health", response_model=out.Health)
 def health():
     with pool.connection() as d:
         row = one(
@@ -243,7 +262,7 @@ class Actors(BaseModel, extra="forbid", strict=True):
     isolated: bool = False
 
 
-@app.post("/api/eval/actors")
+@app.post("/api/eval/actors", response_model=out.ActorGroup)
 def actors(x: Actors, request: Request):
     check(os.getenv("ENABLE_EVAL") == "1", 404, "Disabled")
     throttle("eval:" + request.client.host, 60)
@@ -286,10 +305,23 @@ def provision(x, group="", positions=None):
 
 
 @app.post("/demo/session", include_in_schema=False)
-def demo_session(request: Request):
+def demo_session(request: Request, preset: Literal["standard", "bonus"] = "standard"):
     check(os.getenv("ENABLE_EVAL") == "1", 404, "Disabled")
     throttle("demo:" + request.client.host, 60)
     shop = dict(lat=19.060, lng=72.833)
+    if preset == "bonus":
+        positions = [dict(lat=19.096, lng=72.833)]
+        group = provision(
+            Actors(riders=1, restaurants=1, customers=2, rider_capacity=2, near=shop),
+            "demo-" + uid(),
+            positions,
+        )
+        return dict(
+            **group,
+            shop=shop,
+            positions=positions,
+            dropoff=dict(lat=19.065, lng=72.833),
+        )
     positions = [dict(lat=19.053, lng=72.830), dict(lat=19.092, lng=72.836)]
     actors = provision(
         Actors(riders=2, restaurants=1, customers=1, rider_capacity=1, near=shop),
@@ -301,15 +333,20 @@ def demo_session(request: Request):
     )
 
 
-class Item(BaseModel):
+class Item(BaseModel, extra="forbid"):
     quantity: int = Field(gt=0, le=1000, strict=True)
     unit_price: int = Field(gt=0, le=100000000, strict=True)
 
 
-class Order(BaseModel):
+class Dropoff(Point, extra="forbid"):
+    pass
+
+
+class Order(BaseModel, extra="forbid"):
+    note: str | None = Field(default=None, max_length=500)
     restaurant_id: str
     items: list[Item] = Field(min_length=1, max_length=100)
-    dropoff: Point
+    dropoff: Dropoff
 
 
 def basic(o):
@@ -324,6 +361,7 @@ def basic(o):
 
 @app.post(
     "/api/orders",
+    response_model=out.Summary,
     responses={
         200: {
             "content": {
@@ -367,7 +405,7 @@ def create(
                 "Key reused with different order",
             )
             raise HTTPException(404, "Restaurant missing")
-        body = x.model_dump()
+        body = x.model_dump(exclude_none=True)
         total = sum(i.quantity * i.unit_price for i in x.items)
         row = one(
             d,
@@ -405,18 +443,27 @@ class Payment(BaseModel):
     data: Data
 
 
+def payment_schema():
+    # An embedded request schema must not point at a document-level $defs.
+    body = Payment.model_json_schema()
+    body["properties"]["data"] = body.pop("$defs")["Data"]
+    return body
+
+
 @app.post(
     "/api/payments/webhook",
+    response_model=out.Paid,
     openapi_extra={
         "requestBody": {
             "required": True,
             "content": {
                 "application/json": {
+                    "schema": payment_schema(),
                     "example": {
                         "id": "evt_1",
                         "type": "payment.succeeded",
                         "data": {"order_id": "id", "amount": 12500},
-                    }
+                    },
                 }
             },
         }
@@ -525,7 +572,7 @@ class Transition(BaseModel):
     ]
 
 
-@app.post("/api/orders/{id}/status")
+@app.post("/api/orders/{id}/status", response_model=out.Summary)
 def status(id: str, x: Transition, a: User):
     with pool.connection() as d:
         o = order(d, id)
@@ -578,7 +625,7 @@ def status(id: str, x: Transition, a: User):
         )
 
 
-@app.post("/api/riders/{id}/location")
+@app.post("/api/riders/{id}/location", response_model=out.Ping)
 def ping(id: str, x: Point, a: User):
     rider(a, id)
     with pool.connection() as d:
@@ -593,7 +640,7 @@ def ping(id: str, x: Point, a: User):
         return {"ok": True, "seen": updated.fetchone()["seen"]}
 
 
-@app.get("/api/riders/{id}/offers")
+@app.get("/api/riders/{id}/offers", response_model=out.Offers)
 def offers(id: str, a: User):
     rider(a, id)
     with pool.connection() as d:
@@ -605,7 +652,7 @@ def offers(id: str, a: User):
         }
 
 
-@app.post("/api/riders/{id}/offers/{offerId}/accept")
+@app.post("/api/riders/{id}/offers/{offerId}/accept", response_model=out.Summary)
 def accept(id: str, offerId: str, a: User):
     rider(a, id)
     with pool.connection() as d:
@@ -658,23 +705,27 @@ def snapshot(id, a, owner=False):
         return read_snapshot(d, id, a, owner)
 
 
-def read_snapshot(d, id, a, owner=False):
-    o = one(
-        d,
-        """select o.*, s.lat shop_lat,s.lng shop_lng,p.lat,p.lng,p.seen,
+SNAPSHOT_SQL = """select o.*, now() as as_of, o.changed<now()-interval '15 minutes' as late, s.lat shop_lat,s.lng shop_lng,p.lat,p.lng,p.seen,
               p.seen<=now()-interval '60 seconds' stale,
               (select jsonb_agg(jsonb_build_object('id',b.id,'dropoff',b.payload->'dropoff'))
                from orders b where b.rider=o.rider and b.s=o.s and b.status=o.status
                and b.status in ('READY','PICKED_UP')) siblings
               from orders o join actors s on s.id=o.s left join positions p on p.r=o.rider
-              where o.id=%s""",
-        id,
-    )
+              """
+
+
+def read_snapshot(d, id, a, owner=False):
+    o = one(d, SNAPSHOT_SQL + " where o.id=%s", id)
+    return snapshot_from_row(o, a, owner)
+
+
+def snapshot_from_row(o, a, owner=False):
     check(o, 404, "No such order")
     allow(
         a["sub"] == o["c"]
         or (not owner and (a["sub"] in (o["s"], o["rider"]) or a["role"] == "admin"))
     )
+    id = o["id"]
     info = basic(o)
     info["changed"] = o["changed"]
     info.update(location=None, eta_seconds=None, batch=False, stale=False)
@@ -722,7 +773,9 @@ def read_snapshot(d, id, a, owner=False):
     return info
 
 
-@app.get("/api/orders/{id}")
+@app.get(
+    "/api/orders/{id}", response_model=out.Snapshot, response_model_exclude_unset=True
+)
 def read(id: str, a: User):
     return snapshot(id, a)
 
@@ -730,7 +783,16 @@ def read(id: str, a: User):
 @app.get(
     "/api/orders/{id}/track",
     response_class=StreamingResponse,
-    responses={200: {"content": {"text/event-stream": {}}}},
+    responses={
+        200: {
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "example": out.FRAME,
+                }
+            }
+        }
+    },
 )
 def track(id: str, a: User):
     first = snapshot(id, a, True)
@@ -782,17 +844,34 @@ class Question(BaseModel):
     question: str = Field(min_length=1, max_length=500)
 
 
+def load_evidence(d, rows, a):
+    if not rows:
+        return []
+    snapshots = [snapshot_from_row(o, a, a["role"] != "admin") for o in rows]
+    histories = defaultdict(list)
+    for item in d.execute(
+        """
+        select ids.o,h.kind,h.at from unnest(%s::text[]) as ids(o)
+        cross join lateral (
+          select seq,kind,at from events where o=ids.o order by seq desc limit 12
+        ) h order by ids.o,h.seq desc""",
+        ([o["id"] for o in rows],),
+    ):
+        histories[item["o"]].append(dict(kind=item["kind"], at=item["at"]))
+    return [
+        explain(s, histories[o["id"]], o["late"], o["as_of"])
+        for o, s in zip(rows, snapshots, strict=True)
+    ]
+
+
 def evidence(id, a):
     with consistent() as d:
-        s = read_snapshot(d, id, a, a["role"] != "admin")
-        events = d.execute(
-            "select kind,at from events where o=%s order by seq desc limit 12", (id,)
-        ).fetchall()
-        late = one(
-            d,
-            "select changed<now()-interval '15 minutes' as late from orders where id=%s",
-            id,
-        )["late"]
+        o = one(d, SNAPSHOT_SQL + " where o.id=%s", id)
+        check(o, 404, "No such order")
+        return load_evidence(d, [o], a)[0]
+
+
+def explain(s, events, late, as_of):
     kinds = [e["kind"] for e in events]
     reason = "UNKNOWN"
     if s["stale"]:
@@ -804,30 +883,56 @@ def evidence(id, a):
             reason = "OFFER_TIMEOUT"
     elif late and s["status"] == "ACCEPTED":
         reason = "PREPARATION_OVERDUE"
-    return dict(snapshot=s, reason=reason, timeline=events)
+    return dict(snapshot=s, reason=reason, timeline=events, as_of=as_of)
 
 
-@app.post("/api/support/ask")
+@app.post(
+    "/api/support/ask", response_model=out.Reply, response_model_exclude_unset=True
+)
 def ask(x: Question, a: User):
     allow(a["role"] == "customer")
     throttle("support:" + a["sub"], 20)
     return answer(x.question, evidence(x.order_id, a))
 
 
-@app.get("/api/admin/delays")
-def delays(a: User):
+@app.get(
+    "/api/admin/delays", response_model=out.Delays, response_model_exclude_unset=True
+)
+def delays(
+    a: User, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)
+):
+    """Oldest open orders first. Counts cover this page. Total covers all open orders."""
     from collections import Counter
 
     allow(a["role"] == "admin")
-    with pool.connection() as d:
-        ids = d.execute(
-            "select id from orders where status not in ('DELIVERED','CANCELLED') order by changed limit 100"
-        ).fetchall()
-    rows = [evidence(i["id"], a) for i in ids]
-    return {"counts": Counter(row["reason"] for row in rows), "orders": rows}
+    with consistent() as d:
+        total = one(
+            d,
+            "select count(*) as n from orders where status not in ('DELIVERED','CANCELLED')",
+        )["n"]
+        rows = load_evidence(
+            d,
+            d.execute(
+                SNAPSHOT_SQL
+                + """
+            where o.status not in ('DELIVERED','CANCELLED')
+            order by o.changed,o.id limit %s offset %s""",
+                (limit, offset),
+            ).fetchall(),
+            a,
+        )
+    return dict(
+        counts=Counter(row["reason"] for row in rows),
+        orders=rows,
+        total=total,
+        count_scope="page",
+        offset=offset,
+        limit=limit,
+        next_offset=offset + limit if offset + limit < total else None,
+    )
 
 
-@app.get("/api/admin/metrics")
+@app.get("/api/admin/metrics", response_model=out.Metrics)
 async def metrics(a: User):
     from starlette.concurrency import run_in_threadpool
 
@@ -857,7 +962,7 @@ def measure():
         )
 
 
-@app.get("/api/riders/{id}/route")
+@app.get("/api/riders/{id}/route", response_model=out.Route)
 def route(id: str, a: User):
     """Return just this rider's active stops, ordered by recommended delivery sequence."""
     rider(a, id)

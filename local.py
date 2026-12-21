@@ -13,6 +13,7 @@ def run(*args):
     sp.run(args, check=True)
 
 
+studio = os.getenv("TEST_PROFILE", "default") == "studio"
 port = int(os.getenv("TEST_PORT", "8765"))
 pgport = int(os.getenv("TEST_PGPORT", "55432"))
 cluster = f".pg-test-{pgport}"
@@ -49,7 +50,7 @@ os.environ.update(
     BASE_URL=f"http://127.0.0.1:{port}",
     MODEL_ENABLED="0",
     PYTHON_DOTENV_DISABLED="1",
-    LOCAL_RATE_LIMITS="0",
+    LOCAL_RATE_LIMITS="1" if studio else "0",
     ADMIN_TOKEN="",
     TOMATO_SCHEMA="",
     RADIUS_M="3000",
@@ -87,9 +88,13 @@ try:
             conn.execute("insert into actors values ('persist','customer',2,0,0)")
     run(sys.executable, "db.py")
     run(sys.executable, "db.py")
+    workers = 1 if studio else 2
+    print(
+        f"Private profile: {workers} worker(s), rate limits {'local' if studio else 'SQL'}",
+        flush=True,
+    )
     for command in [
-        ["worker.py"],
-        ["worker.py"],
+        *([["worker.py"]] * workers),
         ["-m", "uvicorn", "api:app", "--port", str(port), "--no-access-log"],
     ]:
         procs.append(sp.Popen([sys.executable, *command]))
@@ -110,7 +115,7 @@ try:
         def health():
             return httpx.get(os.environ["BASE_URL"] + "/health", timeout=10).status_code
 
-        for proc in procs[:2]:
+        for proc in procs[:workers]:
             proc.terminate()
             proc.wait(timeout=10)
         time.sleep(11)
