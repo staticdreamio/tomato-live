@@ -1,6 +1,7 @@
 .pg*/
 .venv/
 .env
+supabase/.temp/
 *.log
 __pycache__/
 .pytest_cache/

@@ -24,7 +24,7 @@ Workers lock one due job with SKIP LOCKED and then lock its order. Short databas
 
 Each attempt scans eligible candidates by spherical distance, then rider ID. It skips busy position locks, full riders and prior candidates in the wave. A free numbered slot is reserved by inserting a pending offer. Partial unique indexes reject two live claims for one slot or order. Acceptance locks the order, checks rider freshness and conditionally changes the pending row to active before the database deadline. Retrying a winning offer consumes no slot. Expiry and acceptance contend on the same order lock. At equality expiry wins even if the worker has fallen behind. A cancellation or delivery frees the slot in the status transaction.
 
-A timeout goes to the next candidate. When a wave runs dry the worker retries after two seconds. Demand above available nearby slots widens the radius from three to six kilometres. Two orders assigned to the same rider and restaurant at the same stage share a suggested route if their destinations are within 800 m and the detour adds at most 400 m. This is a dynamic recommendation. It never forces assignment to a farther rider. The second stop includes 30 seconds for the first handoff.
+A timeout goes to the next candidate. When a wave runs dry the worker retries after two seconds and progressively backs off to 30 seconds. Consecutive empty searches share one timeline entry. Demand above available nearby slots widens the radius from three to six kilometres. Two orders assigned to the same rider and restaurant at the same stage share a suggested route if their destinations are within 800 m and the detour adds at most 400 m. This is a dynamic recommendation. It never forces assignment to a farther rider. The second stop includes 30 seconds for the first handoff.
 
 ## Read paths and trade-offs
 
@@ -36,4 +36,8 @@ Support classifies preparation beyond 15 minutes, recent offer expiry, empty can
 
 ## Operating limits
 
-Use dedicated test infrastructure. Synthetic pricing, the public evaluation hook, loopback test authentication and a shared database owner in Compose are development choices. Separate migration and runtime roles before production. Reported tests cover a single machine. No claim is made about regional failover, full-day throughput, hosted proxy latency or third-party uptime.
+The hosted process runs one API instance with a thread-safe per-minute limiter. It resets counters on process restart. Use LOCAL_RATE_LIMITS=0 to share SQL counters across multiple API processes. Actor generation uses set-based inserts. A single SQL statement reads the order, rider, restaurant and compatible delivery stops under the same snapshot. ETA distances are calculated in memory to avoid multiple database calls per stream update.
+
+The separate Supabase monitor in ops/monitor.sql checks the public health endpoint every ten minutes through January 31, 2027 IST. It records each outcome on the following run and unschedules itself at the cutoff. It sends no access tokens. It cannot restart a suspended account or override provider quotas.
+
+Use dedicated test infrastructure. Synthetic pricing, the public evaluation hook, loopback test authentication and a shared database owner in Compose are development choices. Separate migration and runtime roles before production. Local integration tests use a single machine. Hosted checks cross the public HTTPS proxy. No claim is made about regional failover, full-day throughput, hosted proxy latency or third-party uptime.

@@ -35,14 +35,6 @@ def dispatch(d, j):
         center,
         BASE,
     )["waiting"]
-    riders = d.execute(
-        """select r,earth_distance(ll_to_earth(lat,lng),%s::earth) as meters from positions
- where seen>clock_timestamp()-interval '60 seconds' and ll_to_earth(lat,lng)<@earth_box(%s::earth,%s)
- and exists(select from slots x where x.r=positions.r and not exists
- (select from offers f where f.r=x.r and f.n=x.n and state in ('pending','active')))
- order by meters,r""",
-        (center, center, MAX),
-    ).fetchall()
     free = one(
         d,
         """select count(*) as n from slots x join positions p using(r) where seen>now()-interval '60 seconds'
@@ -52,23 +44,38 @@ def dispatch(d, j):
         BASE,
     )["n"]
     radius = MAX if pressure > free else BASE
-    for candidate in riders:
-        if candidate["meters"] > radius:
-            break
-        r = candidate["r"]
-        if one(
-            d, "select id from offers where o=%s and r=%s and wave=%s", o, r, j["wave"]
-        ):
-            continue
-        if not one(
+    # Return only the nearest eligible row over the network. Recheck the slot
+    # with a fresh READ COMMITTED snapshot after acquiring the position lock.
+    skipped = []
+    while True:
+        candidate = one(
             d,
-            """select r from positions where r=%s and seen>clock_timestamp()-interval '60 seconds'
-  and earth_distance(ll_to_earth(lat,lng),%s::earth)<=%s for update skip locked""",
-            r,
+            """
+            select r, earth_distance(ll_to_earth(lat,lng),%s::earth) as meters
+              from positions p
+             where seen>clock_timestamp()-interval '60 seconds'
+               and ll_to_earth(lat,lng)<@earth_box(%s::earth,%s)
+               and earth_distance(ll_to_earth(lat,lng),%s::earth)<=%s
+               and r<>all(%s::text[])
+               and not exists(select from offers where o=%s and r=p.r and wave=%s)
+               and exists(select from slots x where x.r=p.r and not exists
+                   (select from offers f where f.r=x.r and f.n=x.n
+                    and state in ('pending','active')))
+             order by meters,r limit 1 for update of p skip locked
+            """,
+            center,
             center,
             radius,
-        ):
-            continue
+            center,
+            radius,
+            skipped,
+            o,
+            j["wave"],
+        )
+        if not candidate:
+            break
+        r = candidate["r"]
+        skipped.append(r)
         slot = one(
             d,
             """select n from slots x where r=%s and not exists
@@ -129,6 +136,7 @@ def tick():
 def run():
     pool.open()
     last = 0
+    busy_until = 0
     idle = 0.05
     while True:
         if time.monotonic() - last > 2:
@@ -139,9 +147,10 @@ def run():
             last = time.monotonic()
         if tick():
             idle = 0.05
+            busy_until = time.monotonic() + 3
         else:
             time.sleep(idle)
-            idle = min(idle * 1.5, 0.5)
+            idle = min(idle * 1.5, 0.1 if time.monotonic() < busy_until else 0.5)
 
 
 if __name__ == "__main__":
