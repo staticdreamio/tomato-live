@@ -43,7 +43,10 @@ async def main(mode):
     count, period = (300, 120) if mode == "eval" else (200, 40)
     center = dict(lat=18.5, lng=73.8)
     rng = random.Random(42)
-    async with httpx.AsyncClient(base_url=URL, timeout=30) as client:
+    limits = httpx.Limits(
+        max_connections=160, max_keepalive_connections=130, keepalive_expiry=15
+    )
+    async with httpx.AsyncClient(base_url=URL, timeout=45, limits=limits) as client:
 
         async def call(path, actor=None, body=None, **kw):
             if actor:
@@ -54,6 +57,12 @@ async def main(mode):
                 json=body,
                 **kw,
             )
+            if (
+                res.status_code == 409
+                and path.endswith("/accept")
+                and res.json()["error"]["message"] == "Expired or inactive"
+            ):
+                return None
             if res.is_error:
                 raise RuntimeError(path, res.status_code, res.text[:200])
             return res.json()
@@ -76,6 +85,7 @@ async def main(mode):
         latencies = []
         active = collections.Counter()
         peak = 0
+        expired = 0
         start = time.monotonic()
 
         async def create(i, c):
@@ -90,12 +100,15 @@ async def main(mode):
             await call(path, s, {"status": "READY"})
 
         async def deliver(r, offer):
-            nonlocal peak
+            nonlocal peak, expired
             id = offer["order_id"]
             latencies.append(time.monotonic() - ready[id])
-            await call(
+            result = await call(
                 "riders/" + r["id"] + "/offers/" + offer["offer_id"] + "/accept", r, {}
             )
+            if result is None:
+                expired += 1
+                return
             assert id not in owners
             owners[id] = r["id"]
             active[r["id"]] += 1
@@ -124,7 +137,7 @@ async def main(mode):
                     last = time.monotonic()
                 offers = (await call(path + "/offers", r))["offers"]
                 await asyncio.gather(*(deliver(r, f) for f in offers))
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(2 if URL.startswith("https://") else 0.8)
 
         await asyncio.gather(
             *(create(i, c) for i, c in enumerate(actors["customers"])),
@@ -136,6 +149,7 @@ async def main(mode):
                     created=len(ready),
                     offered=len(latencies),
                     accepted=len(owners),
+                    expired_accepts=expired,
                     completed=len(done),
                     unresolved=count - len(done),
                     peak=peak,
