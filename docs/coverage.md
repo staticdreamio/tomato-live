@@ -1,6 +1,8 @@
 # Release verification | 21 December 2026
 
-[Studio](https://tomato-live-studio.onrender.com/) · [Candidate branch](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio) · [Rehearsal](walkthrough.md)
+[Studio](https://tomato-live-studio.onrender.com/) · [Public default branch](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio) · [Rehearsal](walkthrough.md)
+
+See the [release report and live scorecard](release-checks.md) for deployment 42b87f7, the tested fallback and [sanitized workload results](evidence/release-workloads.json).
 
 The rows below track the review follow-up starting from 3fe1cad. Older entries further down are historical.
 
@@ -11,8 +13,10 @@ The rows below track the review follow-up starting from 3fe1cad. Older entries f
 |2 · P0 M1/M2/M6|contracts.py, api.py and verify_live.py. Run test_openapi_contract, test_notes_and_retry and test_idempotency_payment with the local launcher.|13 typed JSON operations and one SSE example. A changed note gives 409, an unknown order key gives 422. Webhook signatures still cover raw bytes. Organizer grader unavailable.|
 |3 · P0 M5/M7|support.py and api.load_evidence. Run python -m pytest test_support.py -q and the phase 0 command with admin_reasons and tracking_support added.|35 support unit tests passed. 23 focused tests passed against PostgreSQL including 101 open orders and fresh evidence timestamps. The free classifier is English-only.|
 |3 · P1 bonus UI|web/bonus.js, ci/browser.py. Run python local.py ci/browser.py with Playwright and Chromium installed.|Chrome observed 4.01 km, 172 s and 246 s for both rider and customer, then a 429 on request 21 and 200 for the other customer. Standard, reload, timeout and four deliveries passed.|
-|4 · P0 integrity|audit.py, simulate.py, local.py. Run python local.py -m pytest -q, python local.py demo.py timeout and python local.py multiprocess_check.py.|81 tests in 92.61 s, zero remaining claims. Timeout completed in 31.18 s. Movement across processes, shared quotas, disabled evaluation and minute reset passed. Load reports follow separately.|
-|5 · P0 hosting|ops/monitor.sql, .github/workflows/studio-health.yml|Confirmed the original monitor now runs every eight hours. Studio sampling is every four hours with a separate collection job seven minutes later. Actions checks the worker every eight hours. Scheduled execution and future uptime still depend on platform availability.|
+|4 · P0 integrity|audit.py, simulate.py, local.py. Run python local.py -m pytest -q, python local.py demo.py timeout and python local.py multiprocess_check.py.|81 tests in 92.61 s, zero remaining claims. Timeout completed in 31.18 s. Movement across processes, shared quotas, disabled evaluation and minute reset passed. All four healthy workloads completed 1,100/1,100 deliveries. Trace replay and python local.py -m docs.review_probes passed.|
+|5 · P0 hosting|ops/monitor.sql, .github/workflows/studio-health.yml|Confirmed the original monitor now runs every eight hours. Studio sampling is every four hours with a separate collection job seven minutes later. The separate eight-hour Actions check passed on manual dispatch. Future availability still depends on the platforms.|
+|5 · P0 release|verify_live.py, demo.py timeout and ci/browser.py against 42b87f7|All 14 operations passed. Desktop reload and mobile timeout completed. Checks verified two stops and quota isolation. The legacy services remained healthy on dbb7d46 and bcafa4d.|
+|6 · P1 handoff|README.md, ARCHITECTURE.md, docs/walkthrough.md and docs/release-checks.md|Public default points to codex/live-studio. Walkthrough paths, three-line draft and rollback instructions are ready. Personal rehearsal and entry submission remain with the participant.|
 
 ## Earlier studio release | 21 December 2026
 

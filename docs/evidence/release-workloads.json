@@ -1,0 +1,551 @@
+{
+  "default": {
+    "mode": "default",
+    "independent_movement": true,
+    "seed": 42,
+    "created": 200,
+    "offered": 200,
+    "accepted": 200,
+    "expired_accepts": 0,
+    "completed": 200,
+    "unresolved": 0,
+    "peak": 2,
+    "elapsed": 42.252244299976155,
+    "scheduled_seconds": 40,
+    "create_span_seconds": 39.812415899999905,
+    "last_ready_seconds": 39.91282669996144,
+    "drain": 2.3394176000147127,
+    "added_rtt_ms": 0,
+    "profile": "default",
+    "observed_seconds": {
+      "50": 0.3839145000092685,
+      "95": 0.8561249999911524,
+      "99": 0.915924500033725
+    },
+    "ping_seconds": {
+      "50": 4.999433999997564,
+      "95": 5.076472999993712,
+      "99": 5.11912879999727
+    },
+    "ping_intervals": 800,
+    "poll_seconds": {
+      "50": 0.8174021999584511,
+      "95": 0.8570306000183336,
+      "99": 0.9014347000047565
+    },
+    "ready_http_seconds": {
+      "50": 0.008085799985565245,
+      "95": 0.029347300005611032,
+      "99": 0.03861099999630824
+    },
+    "loop_lag_seconds": {
+      "50": 0.002814900013618171,
+      "95": 0.013138499984052032,
+      "99": 0.015807000047061592
+    },
+    "http_concurrency": 24,
+    "read_retries": 0,
+    "client_queue_seconds": {
+      "50": 3.1999661587178707e-06,
+      "95": 7.099995855242014e-06,
+      "99": 1.2399978004395962e-05
+    },
+    "api_pool_wait_ms_total": 1117,
+    "audit": {
+      "events": {
+        "PLACED": 200,
+        "paid": 200,
+        "ACCEPTED": 200,
+        "READY": 200,
+        "offered": 200,
+        "peak": 2,
+        "assigned": 200,
+        "PICKED_UP": 200,
+        "DELIVERED": 200
+      },
+      "winners": 200,
+      "unique_offered": 200,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.0381319522857666,
+        "95": 0.09134483337402344,
+        "99": 0.18057513236999512
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": null,
+        "95": null,
+        "99": null
+      }
+    },
+    "base": "42b87f754711a5a3df78eca2748e9e13cc2b0acf",
+    "within_latency_targets": true
+  },
+  "eval": {
+    "mode": "eval",
+    "independent_movement": true,
+    "seed": 42,
+    "created": 300,
+    "offered": 300,
+    "accepted": 300,
+    "expired_accepts": 0,
+    "completed": 300,
+    "unresolved": 0,
+    "peak": 2,
+    "elapsed": 125.78444999997737,
+    "scheduled_seconds": 120,
+    "create_span_seconds": 119.62437160004629,
+    "last_ready_seconds": 122.75570539996261,
+    "drain": 3.028744600014761,
+    "added_rtt_ms": 0,
+    "profile": "default",
+    "observed_seconds": {
+      "50": 0.9158084999653511,
+      "95": 2.4368102999869734,
+      "99": 3.0875217999564484
+    },
+    "ping_seconds": {
+      "50": 4.999962000001688,
+      "95": 5.561069799994584,
+      "99": 6.4925950000179
+    },
+    "ping_intervals": 2472,
+    "poll_seconds": {
+      "50": 0.8742285000043921,
+      "95": 2.125365900050383,
+      "99": 2.463786699983757
+    },
+    "ready_http_seconds": {
+      "50": 0.34383269998943433,
+      "95": 1.1369676999747753,
+      "99": 1.6752601999905892
+    },
+    "loop_lag_seconds": {
+      "50": 0.015150500054005533,
+      "95": 0.028926700062584132,
+      "99": 0.03953390003880486
+    },
+    "http_concurrency": 24,
+    "read_retries": 0,
+    "client_queue_seconds": {
+      "50": 0.11338160000741482,
+      "95": 1.0840793999959715,
+      "99": 1.3364830000209622
+    },
+    "api_pool_wait_ms_total": 1209,
+    "audit": {
+      "events": {
+        "PLACED": 300,
+        "paid": 300,
+        "ACCEPTED": 300,
+        "READY": 300,
+        "offered": 300,
+        "peak": 2,
+        "assigned": 300,
+        "PICKED_UP": 300,
+        "DELIVERED": 300
+      },
+      "winners": 300,
+      "unique_offered": 300,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.050184011459350586,
+        "95": 0.09501791000366211,
+        "99": 0.1059730052947998
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": null,
+        "95": null,
+        "99": null
+      }
+    },
+    "base": "42b87f754711a5a3df78eca2748e9e13cc2b0acf",
+    "within_latency_targets": true
+  },
+  "studio-eval": {
+    "mode": "eval",
+    "independent_movement": true,
+    "seed": 42,
+    "created": 300,
+    "offered": 300,
+    "accepted": 300,
+    "expired_accepts": 0,
+    "completed": 300,
+    "unresolved": 0,
+    "peak": 2,
+    "elapsed": 122.32402279996313,
+    "scheduled_seconds": 120,
+    "create_span_seconds": 119.61379129998386,
+    "last_ready_seconds": 119.70515589998104,
+    "drain": 2.6188668999820948,
+    "added_rtt_ms": 0,
+    "profile": "studio",
+    "observed_seconds": {
+      "50": 0.390985100006219,
+      "95": 0.8442982999840751,
+      "99": 0.9022139000007883
+    },
+    "ping_seconds": {
+      "50": 5.000267699942924,
+      "95": 5.044778200041037,
+      "99": 5.091572100005578
+    },
+    "ping_intervals": 2400,
+    "poll_seconds": {
+      "50": 0.8182129000197165,
+      "95": 0.8482107000309043,
+      "99": 0.8782042999519035
+    },
+    "ready_http_seconds": {
+      "50": 0.006566199997905642,
+      "95": 0.01793769997311756,
+      "99": 0.03550970001379028
+    },
+    "loop_lag_seconds": {
+      "50": 0.003809400019235909,
+      "95": 0.013570500072091818,
+      "99": 0.015722399984952062
+    },
+    "http_concurrency": 24,
+    "read_retries": 0,
+    "client_queue_seconds": {
+      "50": 3.200024366378784e-06,
+      "95": 8.499948307871819e-06,
+      "99": 1.550000160932541e-05
+    },
+    "api_pool_wait_ms_total": 666,
+    "audit": {
+      "events": {
+        "PLACED": 300,
+        "paid": 300,
+        "ACCEPTED": 300,
+        "READY": 300,
+        "offered": 300,
+        "peak": 2,
+        "assigned": 300,
+        "PICKED_UP": 300,
+        "DELIVERED": 300
+      },
+      "winners": 300,
+      "unique_offered": 300,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.058053016662597656,
+        "95": 0.11028790473937988,
+        "99": 0.12445306777954102
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": null,
+        "95": null,
+        "99": null
+      }
+    },
+    "base": "3fe1cad3d5280f167104a27930ff9aa37462372b",
+    "within_latency_targets": true
+  },
+  "rtt-eval": {
+    "mode": "eval",
+    "independent_movement": true,
+    "seed": 42,
+    "created": 300,
+    "offered": 300,
+    "accepted": 300,
+    "expired_accepts": 0,
+    "completed": 300,
+    "unresolved": 0,
+    "peak": 2,
+    "elapsed": 123.1603036999586,
+    "scheduled_seconds": 120,
+    "create_span_seconds": 119.6129355999874,
+    "last_ready_seconds": 120.17674619995523,
+    "drain": 2.9835575000033714,
+    "added_rtt_ms": 80,
+    "profile": "studio",
+    "observed_seconds": {
+      "50": 0.6177757999976166,
+      "95": 1.0475385999889113,
+      "99": 1.10588160000043
+    },
+    "ping_seconds": {
+      "50": 4.998086299980059,
+      "95": 5.07043550000526,
+      "99": 5.10266719997162
+    },
+    "ping_intervals": 2400,
+    "poll_seconds": {
+      "50": 0.910721399995964,
+      "95": 0.9731878000311553,
+      "99": 1.023742499994114
+    },
+    "ready_http_seconds": {
+      "50": 0.10789560002740473,
+      "95": 0.1606245000148192,
+      "99": 0.21381240000482649
+    },
+    "loop_lag_seconds": {
+      "50": 0.003714200051035732,
+      "95": 0.01190320000750944,
+      "99": 0.014707000053022057
+    },
+    "http_concurrency": 24,
+    "read_retries": 0,
+    "client_queue_seconds": {
+      "50": 3.6999699659645557e-06,
+      "95": 0.06720170000335202,
+      "99": 0.11214230000041425
+    },
+    "api_pool_wait_ms_total": 398,
+    "audit": {
+      "events": {
+        "PLACED": 300,
+        "paid": 300,
+        "ACCEPTED": 300,
+        "READY": 300,
+        "offered": 300,
+        "peak": 2,
+        "assigned": 300,
+        "PICKED_UP": 300,
+        "DELIVERED": 300
+      },
+      "winners": 300,
+      "unique_offered": 300,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.06162095069885254,
+        "95": 0.11098098754882812,
+        "99": 0.14475393295288086
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": null,
+        "95": null,
+        "99": null
+      }
+    },
+    "base": "42b87f754711a5a3df78eca2748e9e13cc2b0acf",
+    "within_latency_targets": true
+  },
+  "fanout": {
+    "mode": "fanout",
+    "elapsed": 2.7954460000037216,
+    "result": {
+      "1": {
+        "samples": 1,
+        "after_ack": {
+          "50": 0.0008459999808110297,
+          "95": 0.0008459999808110297,
+          "99": 0.0008459999808110297
+        },
+        "from_send": {
+          "50": 0.01026899996213615,
+          "95": 0.01026899996213615,
+          "99": 0.01026899996213615
+        }
+      },
+      "25": {
+        "samples": 25,
+        "after_ack": {
+          "50": 0.017282099986914545,
+          "95": 0.026241299987304956,
+          "99": 0.027373799995984882
+        },
+        "from_send": {
+          "50": 0.027560200018342584,
+          "95": 0.036519400018732995,
+          "99": 0.03765190002741292
+        }
+      },
+      "100": {
+        "samples": 100,
+        "after_ack": {
+          "50": -0.029323299997486174,
+          "95": -0.0008849999867379665,
+          "99": 0.0038871000288054347
+        },
+        "from_send": {
+          "50": 0.09345039998879656,
+          "95": 0.12188869999954477,
+          "99": 0.12666080001508817
+        }
+      }
+    },
+    "audit": {
+      "events": {
+        "PLACED": 6,
+        "paid": 6,
+        "ACCEPTED": 6,
+        "READY": 6,
+        "offered": 6,
+        "peak": 2,
+        "assigned": 6,
+        "PICKED_UP": 6,
+        "DELIVERED": 6
+      },
+      "winners": 6,
+      "unique_offered": 6,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.031228065490722656,
+        "95": 0.05429196357727051,
+        "99": 0.05429196357727051
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": null,
+        "95": null,
+        "99": null
+      }
+    }
+  },
+  "hotspot": {
+    "mode": "hotspot",
+    "elapsed": 1.5944937000167556,
+    "result": {
+      "control_seconds": 0.16816010000184178,
+      "hot_seconds": [
+        0.20892409997759387,
+        0.3430456999922171,
+        0.4719999000080861,
+        0.6153423999785446,
+        0.760501499986276,
+        0.9013476999825798
+      ]
+    },
+    "audit": {
+      "events": {
+        "PLACED": 7,
+        "paid": 7,
+        "ACCEPTED": 7,
+        "READY": 7,
+        "offered": 7,
+        "peak": 1,
+        "no_candidate": 5,
+        "assigned": 7,
+        "PICKED_UP": 7,
+        "DELIVERED": 7
+      },
+      "winners": 7,
+      "unique_offered": 7,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.9061770439147949,
+        "95": 1.1260180473327637,
+        "99": 1.1260180473327637
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": null,
+        "95": null,
+        "99": null
+      }
+    }
+  },
+  "fault": {
+    "mode": "fault",
+    "elapsed": 65.87911419995362,
+    "result": {
+      "injected": [
+        "worker restart",
+        "late accept",
+        "silent rider",
+        "reconnect"
+      ],
+      "worker_restarts": 1,
+      "late_409": 1,
+      "stale_recovered": 1,
+      "reconnections": 3
+    },
+    "audit": {
+      "events": {
+        "PLACED": 1,
+        "paid": 1,
+        "ACCEPTED": 1,
+        "READY": 1,
+        "offered": 2,
+        "peak": 1,
+        "expired": 1,
+        "assigned": 1,
+        "PICKED_UP": 1,
+        "DELIVERED": 1
+      },
+      "winners": 1,
+      "unique_offered": 1,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.19147396087646484,
+        "95": 0.19147396087646484,
+        "99": 0.19147396087646484
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": 0.17569,
+        "95": 0.17569,
+        "99": 0.17569
+      }
+    }
+  },
+  "environment": "Private loopback, Python 3.13.2, PostgreSQL 17.6, Windows, seed 42. The working tree included the release code. The base field records the git HEAD at run end. Independent scenarios overlapped. 80 ms is artificial transport delay on each HTTP call.",
+  "comparison": {
+    "base": "3fe1cad3d5280f167104a27930ff9aa37462372b",
+    "mode": "eval",
+    "independent_movement": true,
+    "seed": 42,
+    "created": 300,
+    "offered": 300,
+    "accepted": 300,
+    "expired_accepts": 0,
+    "completed": 300,
+    "unresolved": 0,
+    "peak": 2,
+    "elapsed": 125.88510790001601,
+    "drain": 4.826172000030056,
+    "observed_seconds": {
+      "50": 0.7108162000076845,
+      "95": 2.444526900013443,
+      "99": 2.849026200012304
+    },
+    "ping_seconds": {
+      "50": 4.9995036000036635,
+      "95": 5.624006300000474,
+      "99": 6.14340409997385
+    },
+    "audit": {
+      "events": {
+        "PLACED": 300,
+        "paid": 300,
+        "ACCEPTED": 300,
+        "READY": 300,
+        "offered": 300,
+        "peak": 2,
+        "assigned": 300,
+        "PICKED_UP": 300,
+        "DELIVERED": 300
+      },
+      "winners": 300,
+      "unique_offered": 300,
+      "unoffered": 0,
+      "server_seconds": {
+        "50": 0.06428694725036621,
+        "95": 0.11527609825134277,
+        "99": 0.1276090145111084
+      },
+      "remaining": 0,
+      "postgres": 170006,
+      "reassignment_seconds": {
+        "50": null,
+        "95": null,
+        "99": null
+      }
+    },
+    "within_latency_targets": true
+  }
+}

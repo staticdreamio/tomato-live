@@ -1,5 +1,13 @@
 # Rehearsal guide
 
+## Start with the three engineering decisions
+
+1. **One winner per order**. Point to the pending and active partial unique indexes in 001.sql and the numbered slots in worker._attempt. Show the two different deliveries sharing one rider in **Checks**. A reservation consumes capacity before acceptance. A second order can use another slot.
+2. **The late rider**. Use Rider timeout to show the real 409. Walk through api.accept with the order, position and offer locks. A request that enters at 29.9 seconds and obtains its lock after the deadline loses. Show the later assignment and the old expiry in Activity.
+3. **Location writes at scale**. One hundred riders sending a ping every five seconds produce 20 writes/s on average. At 1,000 riders that becomes 200/s. Keep the latest position per rider, index it, avoid synchronous dispatch in the handler and wake subscribed readers. At 1,000 idle streams, half-second reconciliation alone could cause 2,000 reads/s. Measure pool waits and query time before changing that interval.
+
+For a concrete regression, test_brief_nearest_update held a position write while dispatch selected the farther rider. The first attempt now uses NOWAIT. On contention a savepoint rolls back the attempt, waits 40 ms and retries the full search once. A long lock still permits progress through SKIP LOCKED. The short and long lock tests both passed.
+
 ## Browser walkthrough
 
 Open [Tomato Live](https://tomato-live-studio.onrender.com/). Allow time for the free instance to wake. Select **Rider timeout** and **Run live demo**. Follow the order total and signed mock payment. While the first rider considers the offer, open **Activity** to show when the restaurant marked it ready. Switch back to **Live demo**. Let the full 30 seconds elapse. Point out the rejected late acceptance and the second rider. Ask why the order was delayed. Follow the remaining distance and ETA to pickup and delivery. Open **Activity** again to show the single assignment.
@@ -35,19 +43,19 @@ Run python local.py -m pytest -qs -k cross_radius. In the [failing trace](eviden
 |Why does READY survive a crash?|The status and durable job commit together.|api.status inserts the job before the order update. test_killed_claim demonstrates rollback before commit.|
 |Which constraint prevents duplicate slot ownership?|exclusive_slot in 001.sql.|Pending and active share (r,n). exclusive_order protects each meal. The foreign key references bounded slots.|
 |What if acceptance starts at 29.9 s?|The locked update must still beat the deadline.|api.accept locks the position and offer before checking freshness and database wall time. Equality loses.|
-|Can a closer rider be skipped?|Yes, when locked.|test_locked_nearest shows SKIP LOCKED. This improves progress at the cost of strict distance order under contention.|
+|Can a closer rider be skipped?|Yes, when locked.|test_brief_nearest_update covers the bounded retry. test_locked_nearest shows the eventual SKIP LOCKED fallback. This improves progress at the cost of strict distance order under contention.|
 |What happens on silence or return?|At 60 s a position is ineligible. A ping restores eligibility.|A pending offer can still occupy a slot until expiry. The retry timer caps at 30 s. test_backoff_ceiling verifies that fresh supply can wake a waiting job within four seconds.|
 |How can 300 orders fit?|Delivery releases each slot.|100 riders times two slots limits simultaneous reservations. The accelerated workload recycles them over 120 s.|
 |What does signing prove?|A holder of the shared secret signed the exact bytes.|Time tolerance narrows replay. The receipt’s event and order uniqueness enforce one credit.|
 |How is customer isolation enforced?|Identity is bound before streaming or tool selection.|Only distances from sibling destinations affect public ETA. The route is restricted to its rider.|
 |What can the model decide?|It requests allowlisted reads.|Arguments must be empty. The code adds required tools, formats validated facts and keeps unverified causes unknown.|
-|What fails at ten times the streams?|I would measure pool queues first.|100 readers saw 110 ms p95 on one movement. At 1,000 idle readers reconciliation could require 2,000 reads/s. That extrapolation is untested.|
+|What fails at ten times the streams?|I would measure pool queues first.|100 readers saw 122 ms p95 from send on one local movement. At 1,000 idle readers reconciliation could require 2,000 reads/s. That extrapolation is untested.|
 |How do you recover?|Check heartbeat, database and failed_jobs.|Use the architecture runbook. Restore the prior compatible image or requeue only a diagnosed exhausted job.|
 |Which results are public?|Both browser scenarios, signed HTTP flows, SSE updates and persistence across a redeploy passed on Render.|The stress workloads and forced failures ran on private databases. The deployed support classifier is local. Official scoring and long-term uptime are unverified.|
 
 ## Before submission
 
-Verify dashboard deadline, link requirements, allowed tools, walkthrough timing and character count. Check the final public SHA and history, secrets scan, docs on mobile, HTTPS through the proxy, monitoring owner, private provider configuration and fresh paid demo. Confirm camera, microphone, lighting, connectivity, one screen, quiet room and available time before starting the single attempt. Keep a receipt. Do not submit from this script.
+Verify dashboard deadline, link requirements, allowed tools, walkthrough timing and character count. Check the final public SHA and history, secrets scan, docs on mobile, HTTPS through the proxy, monitoring owner, the free classifier setting and a fresh simulated payment. Confirm camera, microphone, lighting, connectivity, one screen, quiet room and available time before starting the single attempt. Keep a receipt. Do not submit from this script.
 
 ## Three-line draft
 

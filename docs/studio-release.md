@@ -1,4 +1,6 @@
-# Tomato Live | Render release
+# Tomato Live | Earlier Render release
+
+This page records the 0d205ee build. See [the current release report](release-checks.md) for updated monitoring, live bonus verification and rollback.
 
 [Open Tomato Live](https://tomato-live-studio.onrender.com/) | [Health](https://tomato-live-studio.onrender.com/health) | [API](https://tomato-live-studio.onrender.com/docs) | [Deployed revision 0d205ee](https://github.com/staticdreamio/tomato-live/commit/0d205eeb6fe9b7cc5e2fc522c99c815a46a62208) | [GitHub Actions](https://github.com/staticdreamio/tomato-live/actions/runs/50811664924)
 

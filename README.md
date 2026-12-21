@@ -8,9 +8,24 @@ Tomato Live follows a delivery from checkout to drop-off. The browser runs a rea
 
 1. Choose a meal and quantity, then select **Run live demo**. The restaurant accepts the order and marks it ready. Watch the first rider collect and deliver it.
 2. Select **Reset demo**, choose **Rider timeout**, then run again. Wait for the 30-second clock. The old offer is rejected with HTTP 409 and Rider B takes over. Compare the event times in **Activity**.
-3. For manual control, start with **Place order** and follow the changing button. You can pause, ask **Why is it delayed?**, reload the tab or resume automatically. A pause leaves the server's offer clock running.
+3. Open **Checks** → **Run dispatch checks**. Watch two independent orders reach one rider outside the local search area. Compare each route ETA with the corresponding customer's ETA. Once the route is empty, select **Check support limit** to see one account receive HTTP 429 while another receives HTTP 200. This takes up to 42 support requests on separate sample accounts and leaves your main demo untouched.
+4. For manual control, start with **Place order** and follow the changing button. You can pause, ask **Why is it delayed?**, reload the tab or resume automatically. A pause leaves the server's offer clock running.
 
-See the [release report](docs/studio-release.md) for the deployed commit, test results and rollback procedure. The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
+In **Order support**, try “What is slowing down my order?” and expand **View evidence** to see the tools and server time. A resolved expiry is historical. An unknown reason means there is no current verified cause.
+
+See the [release report](docs/release-checks.md) for the deployed commit, test results and rollback procedure. The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
+
+## Feature status
+
+|Area|Available now|How to check|
+|---|---|---|
+|Roles and order state|Customer, restaurant, rider and operator permissions, retries, cancellation and payment gates|[API contracts](https://tomato-live-studio.onrender.com/docs) and test_protected_matrix|
+|Location and dispatch|Indexed rider search, freshness, slot reservation and reassignment|Rider timeout, test_brief_nearest_update and test_twenty_contentions|
+|Live tracking|Customer-only event stream, movement, ETA, reconnect and terminal states|Standard demo, reload while assigned|
+|Payment|Timestamped mock webhook, exact-byte signature and replay protection|test_idempotency_payment and test_independent_webhook|
+|Support and operations|Free local tool selection, reason codes, evidence time and paginated operations view|Order support, test_no_rider_explanation and test_admin_pagination|
+|Batching, surge and limits|Two verified stops, a larger search under pressure and customer-specific quotas|Checks in the browser|
+|Verification|Real PostgreSQL races, independent trace replay, 200 and 300-order presets, restart and failure tests|[Evidence and scope](docs/release-checks.md) and [Actions](https://github.com/staticdreamio/tomato-live/actions)|
 
 ## Run the command-line demo
 
@@ -70,6 +85,23 @@ To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment
 curl -s http://localhost:8765/api/eval/actors -H 'Content-Type: application/json' -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":19.076,"lng":72.8777},"rider_capacity":2}'
 ```
 
+The response has the following shape. The identifiers and tokens below are placeholders.
+
+~~~json
+{
+  "riders": [
+    {"id":"r1","token":"rider-a-token","capacity":2},
+    {"id":"r2","token":"rider-b-token","capacity":2}
+  ],
+  "restaurants":[{"id":"s1","token":"restaurant-token"}],
+  "customers":[{"id":"c1","token":"customer-token"}]
+}
+~~~
+
+### Test access
+
+There are no reusable passwords. Each call creates fresh synthetic identities. Customers use customers[0].token for orders, support and tracking. The restaurant uses restaurants[0].token for acceptance and readiness. Each rider uses their own token for positions, offers, pickup and delivery. The browser provisions its own separate group. The unmodified example above shares the evaluation city across calls. For concurrent private demonstrations add `"isolated":true` to the request.
+
 The result contains riders, restaurants and customers with id and token, plus rider capacity. Use the appropriate token in Swagger Authorize or Authorization bearer headers. Tokens expire after 24 hours. Admin tokens are only issued from a trusted shell using `python -c "from db import token; print(token('ops','admin'))"` in the API environment. Never publish them.
 
 ```sh
@@ -81,7 +113,7 @@ Use the returned customer token, restaurant ID and order ID for CUSTOMER, SHOP a
 
 |Operation under /api|Caller and body|
 |---|---|
-|POST /orders|Customer, required Idempotency-Key. Identical replay returns original PLACED response. Changed payload returns 409.|
+|POST /orders|Customer, required Idempotency-Key. Identical replay returns original PLACED response. Changing an item, destination or optional note (up to 500 characters) returns 409 on retry. Unknown order, item and drop-off keys return 422. Null and omitted notes are equivalent.|
 |POST /payments/webhook|Mock provider sends id, type payment.succeeded and data with order_id and amount. X-Signature uses t=unix_seconds,v1=hex HMAC-SHA256 of timestamp + dot + exact body bytes. See simulate.signed. Timestamp tolerance 300 seconds. Invalid signatures return 401 and duplicate credits return 409.|
 |POST /orders/{id}/status|JSON status. Merchant advances paid PLACED to ACCEPTED then READY. Assigned rider advances to PICKED_UP then DELIVERED. Customer can cancel PLACED. Merchant or admin can cancel before pickup. Use CANCELLED. No real refund processing.|
 |POST /riders/{id}/location|Own rider JWT, lat and lng every five seconds. Test actors start at near.|
@@ -90,8 +122,8 @@ Use the returned customer token, restaurant ID and order ID for CUSTOMER, SHOP a
 |GET /riders/{id}/route|Own active stops with a unique stop number and batch_stop for paired stops.|
 |GET /orders/{id}|Owner, relevant restaurant, assigned rider or admin.|
 |GET /orders/{id}/track|Customer only. SSE snapshot events include status, location, stale, eta_seconds. Reconnect for latest state.|
-|POST /support/ask|Customer sends order_id and question. Delay responses include reason and recent timeline.|
-|GET /admin/delays and /admin/metrics|Admin only. Delay summary covers up to 100 oldest open orders.|
+|POST /support/ask|Customer sends order_id and question. Replies include selected_tools and as_of. Delay responses also include reason and recent timeline.|
+|GET /admin/delays and /admin/metrics|Admin only. Use /admin/delays?offset=0&limit=100. Counts cover that page. Follow next_offset until null. Total covers all open orders.|
 
 Errors have error.code, message, details and request_id inside the error object. Limits default to 1,200 requests per actor per minute, 20 support queries per actor and 60 actor batches per peer. A 429 includes Retry-After.
 
@@ -107,6 +139,8 @@ python local.py simulate.py fault --output fault.json
 python local.py simulate.py hotspot --output hotspot.json
 python local.py simulate.py fanout --output fanout.json
 ~~~
+
+Run workloads on loopback via local.py. They refuse public targets. For the one-worker, local-quota profile set `TEST_PROFILE=studio` in the launcher environment. Add `--rtt-ms 80` to eval or default for artificial delay split between request and response. Omit the variable to return to two workers with database quotas.
 
 Run sequentially. Pings and offer polling run independently from service. Use --no-independent to couple pings to polling. Client timings include the simulator queue. A failed latency target emits a warning in CI. The fault preset restarts one launcher-owned worker. Only healthy workloads export a full replay trace. These contain synthetic IDs, event times, distances and slot numbers. Use ordinary Python with assertions enabled. [Results and limitations](docs/coverage.md).
 
