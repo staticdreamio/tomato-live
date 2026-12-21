@@ -88,11 +88,16 @@ def answer(question, facts):
                 mode = "model"
         except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError):
             calls = []
+    requested = calls.copy()
     if not calls:
         calls = local_tools(question)
         if os.getenv("MODEL_ENABLED") != "1":
             mode = "local"
-    results = {name: tools[name]() for name in dict.fromkeys(["get_order", *calls])}
+    executed = ["get_order"]
+    if {"get_delay", "get_timeline"}.intersection(calls + local_tools(question)):
+        executed.extend(["get_delay", "get_timeline"])
+    results = {name: tools[name]() for name in executed}
+    diagnostics = dict(mode=mode, requested_tools=requested, selected_tools=executed)
     s = results["get_order"]
     msg = "Order status is " + s["status"] + ". "
     if s["stale"]:
@@ -105,12 +110,24 @@ def answer(question, facts):
         else "ETA unavailable. "
     )
     if "get_delay" not in results:
-        return dict(answer=msg.strip(), mode=mode, selected_tools=calls, snapshot=s)
-    msg += {
+        return dict(answer=msg.strip(), snapshot=s, **diagnostics)
+    reasons = {
         "UNKNOWN": "No verified delay cause.",
         "STALE_LOCATION": "Rider updates stopped.",
         "NO_ELIGIBLE_RIDER": "No eligible rider on the last search.",
         "OFFER_TIMEOUT": "A rider offer expired.",
         "PREPARATION_OVERDUE": "Preparation exceeded 15 minutes.",
-    }[results["get_delay"]]
-    return dict(answer=msg, mode=mode, selected_tools=calls, **facts)
+    }
+    reason = results["get_delay"]
+    if reason not in reasons:
+        reason = "UNKNOWN"
+    msg += reasons[reason]
+    timeline = results["get_timeline"]
+    prior = next((e for e in timeline if e["kind"] == "expired"), None)
+    if prior:
+        msg += f" Earlier offer expired at {prior['at']}."
+    elif reason == "STALE_LOCATION" and s["location"]:
+        msg += f" Last update at {s['location']['seen']}."
+    elif timeline and reason != "UNKNOWN":
+        msg += f" Latest event at {timeline[0]['at']}."
+    return dict(answer=msg, snapshot=s, reason=reason, timeline=timeline, **diagnostics)

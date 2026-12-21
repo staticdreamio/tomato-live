@@ -11,14 +11,21 @@ import jwt
 from simulate import auth, payload, signed
 from db import token, key
 
-http = httpx.Client(base_url="http://127.0.0.1:8765/api/", timeout=12)
+origin = "http://127.0.0.1:" + os.getenv("TEST_PORT", "8765")
+http = httpx.Client(base_url=origin + "/api/", timeout=12)
+
+
+@pytest.fixture(autouse=True)
+def isolated_only():
+    if os.getenv("TOMATO_ISOLATED") != "1":
+        pytest.skip("use python local.py -m pytest")
 
 
 def race(fn, n=8):
     gate = threading.Barrier(n)
 
     def invoke(i):
-        gate.wait()
+        gate.wait(timeout=10)
         return fn(i)
 
     with ThreadPoolExecutor(n) as ex:
@@ -96,7 +103,7 @@ def ping(r, p):
 
 
 def test_contract():
-    assert len(http.get("http://127.0.0.1:8765/openapi.json").json()["paths"]) >= 13
+    assert len(http.get(origin + "/openapi.json").json()["paths"]) >= 13
     for bearer in [
         "bad",
         jwt.encode(dict(sub="c", role="customer", exp=1), key, algorithm="HS256"),
@@ -302,6 +309,492 @@ def test_rollback_and_recovery():
 
 
 def test_demo():
-    from demo import demo
+    from verify_live import main
 
-    demo()
+    main(local=True)
+
+
+def test_cross_radius():
+    p, s, c, _, (a, b) = fixture(22, 2, 1)
+    for r, km in [(a, 1), (b, 4)]:
+        ping(r, dict(lat=22 + km / 111.32, lng=12)).raise_for_status()
+    o = ready(c, s, p)
+    first = wait(a)[0]
+
+    def trace():
+        print(
+            sql(
+                """select kind,round(extract(epoch from at-(min(at) over ()))::numeric,2),
+        case when detail->>'r'=%s then 'A' when detail->>'r'=%s then 'B' end,
+        detail->>'radius',detail->>'wave',detail->>'slot',detail->>'meters'
+        from events where o=%s order by seq""",
+                a["id"],
+                b["id"],
+                o["id"],
+            )
+        )
+        print(
+            sql(
+                "select wave,round(extract(epoch from due-clock_timestamp()),2) from jobs where o=%s",
+                o["id"],
+            )
+        )
+
+    trace()
+    try:
+        second = wait(b, seconds=35)[0]
+    finally:
+        trace()
+    assert accept(a, first).status_code == 409
+    for _ in range(2):
+        assert accept(b, second).json()["rider_id"] == b["id"]
+    for state in ["PICKED_UP", "DELIVERED"]:
+        move(o, b, state).raise_for_status()
+    assert sql("select state from offers where o=%s order by created", o["id"]) == [
+        ("expired",),
+        ("done",),
+    ]
+
+
+def test_position_lock_expiry():
+    p, s, c, _, (r,) = fixture(23)
+    o = ready(c, s, p)
+    f = wait(r)[0]
+    sql(
+        "update positions set seen=clock_timestamp()-interval '59 seconds' where r=%s returning r",
+        r["id"],
+    )
+    with ThreadPoolExecutor(1) as ex:
+        with psycopg.connect(os.environ["DATABASE_URL"]) as d:
+            d.execute("select from positions where r=%s for update", (r["id"],))
+            result = ex.submit(accept, r, f)
+            time.sleep(1.2)
+        code = result.result().status_code
+    move(o, s, "CANCELLED").raise_for_status()
+    assert code == 409
+
+
+def test_actor_limits():
+    body = dict(
+        riders=2,
+        restaurants=1,
+        customers=1,
+        near=dict(lat=19.076, lng=72.8777),
+        rider_capacity=2,
+    )
+    x = http.post("eval/actors", json=body).raise_for_status().json()
+    assert [len(x[k]) for k in ["riders", "restaurants", "customers"]] == [2, 1, 1]
+    assert len({i["id"] for group in x.values() for i in group}) == 4
+    assert all(r["capacity"] == 2 and not offers(r) for r in x["riders"])
+    for patch in [
+        dict(riders=-1),
+        dict(customers=501),
+        dict(rider_capacity=21),
+        dict(admins=1),
+        dict(riders=True),
+    ]:
+        assert http.post("eval/actors", json=body | patch).status_code == 422
+
+
+def test_twenty_contentions():
+    # Real background workers compete for due jobs. Refresh both contenders each round.
+    p, s, c, _, rs = fixture(24, 2, 1)
+    a, b = sorted(rs, key=lambda r: r["id"])
+    for iteration in range(20):
+        for r in (a, b):
+            ping(r, p).raise_for_status()
+        o = ready(c, s, p)
+        first = wait(a)[0]
+        with psycopg.connect(os.environ["DATABASE_URL"]) as d:
+            d.execute("update jobs set due=now() where o=%s", (o["id"],))
+            d.execute(
+                "update offers set deadline=now() where id=%s", (first["offer_id"],)
+            )
+        assert accept(a, first).status_code == 409
+        second = wait(b)[0]
+        assert race(
+            lambda i: accept(*[(a, first), (b, second), (b, second)][i]).status_code, 3
+        ) == [409, 200, 200], iteration
+        result = race(
+            lambda i: move(o, [s, b][i], ["CANCELLED", "PICKED_UP"][i]).status_code, 2
+        )
+        assert sorted(result) == [200, 409], iteration
+        if result[1] == 200:
+            move(o, b, "DELIVERED").raise_for_status()
+        assert not sql(
+            "select from offers where o=%s and state in ('pending','active')", o["id"]
+        )
+
+
+def test_locked_nearest():
+    p, s, c, _, (a, b) = fixture(25, 2, 1)
+    ping(b, dict(lat=25.01, lng=12)).raise_for_status()
+    with psycopg.connect(os.environ["DATABASE_URL"]) as d:
+        d.execute("select from positions where r=%s for update", (a["id"],))
+        o = ready(c, s, p)
+        assert wait(b)[0]["order_id"] == o["id"]
+    move(o, s, "CANCELLED").raise_for_status()
+
+
+def test_protected_matrix():
+    from verify_live import EXPECTED
+
+    p, s, c, b, (r, z) = fixture(26, 2)
+    o = create(c, s, p).json()
+    bad = [
+        {},
+        auth({"token": "bad"}),
+        auth(
+            {
+                "token": jwt.encode(
+                    dict(sub=c["id"], role="customer", exp=1), key, algorithm="HS256"
+                )
+            }
+        ),
+    ]
+    for method, template in sorted(EXPECTED):
+        if template in ("/health", "/api/eval/actors", "/api/payments/webhook"):
+            continue
+        rider = "/riders/" in template
+        url = template[5:].format(id=r["id"] if rider else o["id"], offerId="missing")
+        body = {
+            "orders": payload(s, p),
+            "support/ask": dict(order_id=o["id"], question="where?"),
+        }.get(url)
+        if url.endswith("/status"):
+            body = dict(status="READY")
+        if url.endswith("/location"):
+            body = p
+        cases = [(h, 401) for h in bad] + [(auth(c if rider else r), 403)]
+        if url != "orders":
+            cases.append((auth(z if rider else b), 403))
+        for headers, code in cases:
+            res = http.request(
+                method, url, headers=headers | {"Idempotency-Key": "matrix"}, json=body
+            )
+            assert res.status_code == code, (url, res.status_code)
+            err = res.json()["error"]
+            assert err["request_id"] == res.headers["x-request-id"] and err[
+                "code"
+            ] == str(code)
+            assert err["message"] and err["details"] == {} and o["id"] not in res.text
+    assert sql("select status,paid from orders where c=%s", c["id"]) == [
+        ("PLACED", False)
+    ]
+
+
+def test_independent_webhook():
+    import hashlib
+    import hmac
+
+    p, s, c, b, _ = fixture(27, 0)
+    o = create(c, s, p, "retry").json()
+    other = create(b, s, p).json()
+
+    def send(id, offset=0, kind="payment.succeeded"):
+        body = json.dumps(
+            dict(id="independent", type=kind, data=dict(amount=250, order_id=id)),
+            indent=2,
+        ).encode()
+        t = str(int(time.time()) + offset)
+        mac = hmac.new(
+            os.environ["WEBHOOK_SECRET"].encode(),
+            t.encode() + b"." + body,
+            hashlib.sha256,
+        )
+        return http.post(
+            "payments/webhook",
+            content=body,
+            headers={"X-Signature": f"t={t},v1={mac.hexdigest()}"},
+        ).status_code
+
+    assert send("missing") == 404
+    assert send(o["id"], kind="other") == 422
+    assert send(o["id"], -301) == send(o["id"], 302) == 401
+    assert send(o["id"]) == 200
+    assert send(other["id"]) == 409
+    assert sql("select o from payments where id='independent'") == [(o["id"],)]
+    move(o, s, "ACCEPTED").raise_for_status()
+    assert (
+        http.post(
+            "orders",
+            headers=auth(c) | {"Idempotency-Key": "retry"},
+            json=dict(reversed(list(payload(s, p).items()))),
+        ).json()
+        == o
+    )
+    for v in [0, -1, True, 1.2, 1001]:
+        data = payload(s, p)
+        data["items"][0]["quantity"] = v
+        assert (
+            http.post(
+                "orders", headers=auth(c) | {"Idempotency-Key": "bad"}, json=data
+            ).status_code
+            == 422
+        )
+
+
+@pytest.mark.parametrize(
+    "near,far,compatible",
+    [
+        (1, 800.999, True),
+        (1, 801, True),
+        (1, 801.001, False),
+        (-199.999, 300, True),
+        (-200, 300, True),
+        (-200.001, 300, False),
+    ],
+)
+def test_route_boundaries(near, far, compatible):
+    import math
+
+    # At the equator a signed latitude offset specifies a meridian distance.
+    p, s, c, b, (r,) = fixture(0)
+    # Each parameter needs its own geographical area.
+    offset = (
+        20 + [800.999, 801, 801.001].index(far)
+        if near > 0
+        else 25 + [-199.999, -200, -200.001].index(near)
+    )
+    sql("update actors set lng=%s where id=%s returning id", offset, s["id"])
+    ping(r, dict(lat=0, lng=offset)).raise_for_status()
+    orders = []
+    for customer, m in [(c, near), (b, far)]:
+        o = ready(customer, s, dict(lat=math.degrees(m / 6378168), lng=offset))
+        orders.append(o)
+        accept(r, wait(r)[0]).raise_for_status()
+    route = http.get(path(r) + "/route", headers=auth(r)).json()["stops"]
+    assert [v["batch"] for v in route] == [compatible] * 2
+    if compatible:
+        assert [v["order_id"] for v in route] == [o["id"] for o in orders]
+        assert route[1]["eta_seconds"] == math.ceil(
+            (abs(near) + abs(far - near)) / 5 + 90
+        )
+        snap = http.get("orders/" + orders[1]["id"], headers=auth(b)).json()
+        assert snap["eta_seconds"] == route[1]["eta_seconds"] and "dropoff" not in snap
+    move(orders[0], s, "CANCELLED").raise_for_status()
+    assert not http.get(path(r) + "/route", headers=auth(r)).json()["stops"][0]["batch"]
+    move(orders[1], s, "CANCELLED").raise_for_status()
+
+
+def test_frame_lifecycle():
+    p, s, c, b, (r,) = fixture(32)
+    o = ready(c, s, p)
+    accept(r, wait(r)[0]).raise_for_status()
+    url = "orders/" + o["id"] + "/track"
+    with http.stream("GET", url, headers=auth(c)) as stream:
+        lines = stream.iter_lines()
+        assert next(lines).startswith("id: ") and next(lines) == "event: snapshot"
+        first = json.loads(next(lines)[6:])
+        assert first["eta_seconds"] == 60 and first["changed"] and next(lines) == ""
+        assert next(lines) == ": keepalive"
+    move(o, r, "PICKED_UP").raise_for_status()
+    short = jwt.encode(
+        dict(sub=c["id"], role="customer", exp=int(time.time()) + 2),
+        key,
+        algorithm="HS256",
+    )
+    with http.stream("GET", url, headers=auth({"token": short})) as stream:
+        data = [
+            json.loads(line[6:])
+            for line in stream.iter_lines()
+            if line.startswith("data: ")
+        ]
+        assert len(data) == 1 and data[0]["status"] == "PICKED_UP"
+    move(o, r, "DELIVERED").raise_for_status()
+    assert "DELIVERED" in http.get(url, headers=auth(c)).text
+    admin = auth({"token": token("ops", "admin")})
+    assert http.get("admin/metrics", headers=admin).json()["active_streams"] == 0
+
+
+def test_history_rejects_corruption():
+    from audit import replay
+
+    with pytest.raises(AssertionError):
+        replay([], {}, {}, [], {})
+    rows = [("a", "READY", {}, 0), ("b", "READY", {}, 0)]
+    rows.extend((o, "offered", dict(r="r", slot=1), 1) for o in ("a", "b"))
+    with pytest.raises(AssertionError):
+        replay(rows, {"r": 1}, {}, [])
+
+
+def test_exhausted_recovery():
+    p, s, c, _, _ = fixture(35, 0)
+    o = ready(c, s, p)
+    sql("update jobs set failures=5 where o=%s returning o", o["id"])
+    assert http.get(origin + "/health").status_code == 503
+    admin = auth({"token": token("ops", "admin")})
+    assert http.get("admin/metrics", headers=admin).json()["failed_jobs"] == 1
+    sql("update jobs set failures=0,due=now() where o=%s returning o", o["id"])
+    assert http.get(origin + "/health").status_code == 200
+    move(o, s, "CANCELLED").raise_for_status()
+
+
+def test_killed_claim():
+    import subprocess
+    import sys
+
+    p, s, c, _, (r,) = fixture(36, 1, 1)
+    o = create(c, s, p).json()
+    http.post("payments/webhook", **signed(o)).raise_for_status()
+    move(o, s, "ACCEPTED").raise_for_status()
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os,sys,psycopg
+from psycopg.rows import dict_row
+from worker import dispatch
+d=psycopg.connect(os.environ["DATABASE_URL"],row_factory=dict_row)
+o=sys.argv[1]
+d.execute("update orders set status='READY' where id=%s",(o,))
+job=d.execute("insert into jobs(o) values(%s) returning *",(o,)).fetchone()
+dispatch(d,job)
+assert d.execute("select from offers where o=%s",(o,)).fetchone() is not None
+os._exit(37)
+""",
+            o["id"],
+        ],
+        timeout=15,
+    )
+    assert child.returncode == 37
+    assert sql("select status from orders where id=%s", o["id"]) == [("ACCEPTED",)]
+    assert not sql("select from jobs where o=%s", o["id"]) and not offers(r)
+    move(o, s, "READY").raise_for_status()
+    assert wait(r)[0]["order_id"] == o["id"]
+    move(o, s, "CANCELLED").raise_for_status()
+
+
+def test_backoff_ceiling():
+    p, s, c, _, (r,) = fixture(37, 1, 1)
+    ping(r, dict(lat=37.1, lng=12)).raise_for_status()
+    o = ready(c, s, p)
+    sql("update jobs set wave=30,due=now() where o=%s returning wave", o["id"])
+    for _ in range(40):
+        if sql(
+            "select from jobs where o=%s and wave=31 and due>now()+interval '28 seconds'",
+            o["id"],
+        ):
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("no capped retry")
+    start = time.monotonic()
+    ping(r, p).raise_for_status()
+    assert wait(r, seconds=33)[0]["order_id"] == o["id"]
+    print("backoff recovery seconds", time.monotonic() - start)
+    move(o, s, "CANCELLED").raise_for_status()
+
+
+def test_payment_and_rate_boundaries(monkeypatch):
+    import asyncio
+    import api
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    monkeypatch.setattr(api.time, "time", lambda: 1000)
+    monkeypatch.setattr(api, "pay", lambda x: x.data.amount)
+
+    async def receive():
+        return {"type": "http.request", "body": req["content"]}
+
+    for offset in (-301, -300, 300, 301):
+        req = signed(dict(id="synthetic", total=100), 1000 + offset)
+        action = api.webhook(
+            Request({"type": "http"}, receive), req["headers"]["X-Signature"]
+        )
+        if abs(offset) > 300:
+            with pytest.raises(HTTPException) as err:
+                asyncio.run(action)
+            assert err.value.status_code == 401
+        else:
+            assert asyncio.run(action) == 100
+    monkeypatch.setenv("LOCAL_RATE_LIMITS", "1")
+    api.throttle("test-a", 1)
+    api.throttle("test-b", 1)
+    with pytest.raises(HTTPException) as err:
+        api.throttle("test-a", 1)
+    assert err.value.status_code == 429
+    monkeypatch.setattr(api.time, "time", lambda: 1020)
+    api.throttle("test-a", 1)
+
+
+def test_coordinate_validation():
+    p, s, c, _, (r,) = fixture(38)
+    for lat, lng in [
+        (91, 1),
+        (180, 19),
+        (0, 181),
+        (-91, 1),
+        ("NaN", 0),
+        ("Infinity", 0),
+    ]:
+        assert ping(r, dict(lat=lat, lng=lng)).status_code == 422
+    assert ping(r, p).json()["seen"]
+    assert sql("""select age,now()-age*interval '1 ms'>now()-interval '60 seconds'
+     from (values(59999),(60000),(60001)) t(age)""") == [
+        (59999, True),
+        (60000, False),
+        (60001, False),
+    ]
+
+
+def test_admin_reasons():
+    p, s, c, _, _ = fixture(39, 0)
+    o = create(c, s, p).json()
+    http.post("payments/webhook", **signed(o)).raise_for_status()
+    move(o, s, "ACCEPTED").raise_for_status()
+    sql(
+        "update orders set changed=now()-interval '901 seconds' where id=%s returning id",
+        o["id"],
+    )
+    admin = auth({"token": token("ops", "admin")})
+    rows = http.get("admin/delays", headers=admin).json()
+    assert rows["counts"]["PREPARATION_OVERDUE"] >= 1 and len(rows["orders"]) <= 100
+    row = next(i for i in rows["orders"] if i["snapshot"]["id"] == o["id"])
+    assert row["timeline"][0]["at"] and row["reason"] == "PREPARATION_OVERDUE"
+    move(o, s, "CANCELLED").raise_for_status()
+
+
+def test_error_envelopes():
+    p, s, c, _, _ = fixture(47, 0)
+    for res, code in [
+        (http.get("not-a-route"), 404),
+        (http.get("orders"), 405),
+        (http.post("orders", headers=auth(c), json=payload(s, p)), 422),
+        (http.post("payments/webhook", content=b"{}"), 422),
+        (
+            http.post(
+                "payments/webhook", headers={"X-Signature": "broken"}, content=b"{}"
+            ),
+            401,
+        ),
+    ]:
+        assert res.status_code == code
+        error = res.json()["error"]
+        assert (
+            error["code"] == str(code)
+            and error["message"]
+            and isinstance(error["details"], dict)
+        )
+        assert error["request_id"] == res.headers["x-request-id"]
+
+
+def test_actor_maximum():
+    x = (
+        http.post(
+            "eval/actors",
+            json=dict(
+                near=dict(lat=-55, lng=0),
+                riders=500,
+                restaurants=500,
+                customers=500,
+                rider_capacity=20,
+            ),
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert len({a["id"] for group in x.values() for a in group}) == 1500
+    assert len(x["riders"]) == 500 and not offers(x["riders"][-1])

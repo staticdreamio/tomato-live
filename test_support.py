@@ -60,3 +60,54 @@ def test_tools(name, expected, monkeypatch):
         and "expired" in result["answer"]
         and "READY" in result["answer"]
     )
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        ["get_order"],
+        ["get_order", "get_order"],
+        [],
+        ["unknown"],
+        ["args"],
+        ["malformed"],
+        ["429"],
+    ],
+)
+def test_partial_selection(selection, monkeypatch):
+    monkeypatch.setenv("MODEL_ENABLED", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+
+    def provider(url, **kwargs):
+        calls = [
+            dict(
+                function=dict(
+                    name="get_order" if name == "args" else name,
+                    arguments='{"order":"foreign"}' if name == "args" else "{}",
+                )
+            )
+            for name in selection
+        ]
+        body = (
+            {}
+            if "malformed" in selection
+            else dict(choices=[dict(message=dict(tool_calls=calls))])
+        )
+        return httpx.Response(
+            429 if "429" in selection else 200,
+            request=httpx.Request("POST", url),
+            json=body,
+        )
+
+    monkeypatch.setattr(httpx, "post", provider)
+    result = answer(
+        "Why is my order delayed?",
+        dict(
+            snapshot=dict(status="READY", location=None, stale=False, eta_seconds=None),
+            timeline=[dict(kind="expired", at="12:00")],
+            reason="unexpected",
+        ),
+    )
+    assert result["mode"] == ("model" if "get_order" in selection else "fallback")
+    assert result["reason"] == "UNKNOWN" and "12:00" in result["answer"]
+    assert result["selected_tools"] == ["get_order", "get_delay", "get_timeline"]

@@ -11,6 +11,15 @@ from simulate import URL, signed, auth, payload
 
 
 def demo():
+    start = time.monotonic()
+
+    def show(action, expected, observed):
+        print(
+            f"{time.monotonic() - start:6.2f}s {action} | expected {expected} | observed {observed}",
+            flush=True,
+        )
+        assert observed == expected, action
+
     with httpx.Client(base_url=URL.rstrip("/") + "/api/", timeout=30) as client:
         for page in ("docs", "openapi.json", "health"):
             client.get(URL.rstrip("/") + "/" + page, timeout=120).raise_for_status()
@@ -41,20 +50,32 @@ def demo():
         def path(a):
             return "riders/" + a["id"]
 
-        post(path(z) + "/location", z, {**point, "lat": 11.201})
+        assert len({item["id"] for group in x.values() for item in group}) == 4
+        show("riders A and B", [2, 2], [i["capacity"] for i in x["riders"]])
+        post(path(z) + "/location", z, {**point, "lat": 11.236})
+        key = {"Idempotency-Key": uuid.uuid4().hex}
         o = post(
             "orders",
             customer,
             payload(shop, {**point, "lat": 11.205}),
-            headers={"Idempotency-Key": uuid.uuid4().hex},
+            headers=key,
         )
 
+        repeat = post(
+            "orders", customer, payload(shop, {**point, "lat": 11.205}), headers=key
+        )
+        show("identical retry", True, repeat == o)
+
         def move(a, state):
-            print(post("orders/" + o["id"] + "/status", a, {"status": state}))
+            show(
+                "transition",
+                state,
+                post("orders/" + o["id"] + "/status", a, {"status": state})["status"],
+            )
 
         payment = signed(o)
-        post("payments/webhook", **payment)
-        assert client.post("payments/webhook", **payment).status_code == 409
+        show("paid", True, post("payments/webhook", **payment)["paid"])
+        show("replay", 409, client.post("payments/webhook", **payment).status_code)
         move(shop, "ACCEPTED")
         move(shop, "READY")
 
@@ -67,6 +88,9 @@ def demo():
                 )
                 for f in offers:
                     if f["order_id"] == o["id"]:
+                        print(
+                            f"{time.monotonic() - start:.2f}s pending slot for {'A' if a == x['riders'][0] else 'B'}, deadline {f.get('deadline', 'unreported')}"
+                        )
                         return path(a) + "/offers/" + f["offer_id"] + "/accept"
                 time.sleep(0.25)
             raise TimeoutError("Try a fresh evaluation database")
@@ -75,10 +99,17 @@ def demo():
         if "timeout" in sys.argv:
             second = offer(z)
             late = client.post(url, headers=auth(r))
-            print("Late acceptance", late.status_code)
-            assert late.status_code == 409
+            show("late A", 409, late.status_code)
+            history = post(
+                "support/ask",
+                customer,
+                {"order_id": o["id"], "question": "Why is my order delayed?"},
+            )
+            expired = [e["at"] for e in history["timeline"] if e["kind"] == "expired"]
+            show("A expiry count", 1, len(expired))
+            print("expiry", expired[0], history["reason"])
             r, url = z, second
-        post(url, r)
+        show("winner matches offered rider", True, post(url, r)["rider_id"] == r["id"])
         stops = (
             client.get(path(r) + "/route", headers=auth(r))
             .raise_for_status()
@@ -94,20 +125,34 @@ def demo():
                 for line in response.iter_lines()
                 if line.startswith("data: ")
             )
-            assert next(frames)["status"] == "READY"
+            initial = next(frames)
+            show("initial frame", "READY", initial["status"])
             post(path(r) + "/location", r, {**point, "lat": 11.202})
-            assert next(frames)["location"]["lat"] == 11.202
+            update = next(frames)
+            show("movement", 11.202, update["location"]["lat"])
+            print("ETA seconds", initial["eta_seconds"], "to", update["eta_seconds"])
+            assert initial["eta_seconds"] != update["eta_seconds"]
         for q in ["Where is my order?", "Why is it late?"]:
             result = post("support/ask", customer, {"order_id": o["id"], "question": q})
-            print(result["mode"], result["answer"])
+            print(result["mode"], result["selected_tools"], result["answer"])
         move(r, "PICKED_UP")
         post(path(r) + "/location", r, {**point, "lat": 11.204})
-        print(
+        current = (
             client.get("orders/" + o["id"], headers=auth(customer))
             .raise_for_status()
             .json()
         )
+        show("picked up", "PICKED_UP", current["status"])
         move(r, "DELIVERED")
+        stops = (
+            client.get(path(r) + "/route", headers=auth(r))
+            .raise_for_status()
+            .json()["stops"]
+        )
+        show(
+            "remaining stops for order", 0, sum(t["order_id"] == o["id"] for t in stops)
+        )
+        print("PASS")
 
 
 if __name__ == "__main__":

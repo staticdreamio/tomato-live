@@ -1,4 +1,11 @@
 import os
+import asyncio
+import psycopg
+from collections import defaultdict
+
+from contextlib import contextmanager
+from psycopg import OperationalError
+from psycopg_pool import PoolTimeout
 import time
 import json
 import hmac
@@ -19,14 +26,75 @@ from db import pool, one, key, token, uid, event, Jsonb
 from support import answer
 
 
+# Accessed only by this process's event loop. One wake bit per reader.
+readers = defaultdict(set)
+
+
+def wake(order_id):
+    for signal in readers.get(order_id, ()):
+        signal.set()
+
+
+def listen(loop, stop):
+    while not stop.is_set():
+        try:
+            with psycopg.connect(
+                os.environ["DATABASE_URL"], autocommit=True, connect_timeout=3
+            ) as conn:
+                conn.execute("listen tomato_tracking")
+                while not stop.is_set():
+                    for notice in conn.notifies(timeout=1, stop_after=64):
+                        loop.call_soon_threadsafe(wake, notice.payload)
+        except psycopg.Error:
+            logging.warning("tracking_listener=disconnected")
+            stop.wait(1)
+
+
 @asynccontextmanager
 async def lifespan(app):
     pool.open()
-    yield
-    pool.close()
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=listen, args=(asyncio.get_running_loop(), stop), daemon=True
+    )
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        await asyncio.to_thread(thread.join, 4)
+        pool.close()
 
 
-app = FastAPI(title="Tomato Live", lifespan=lifespan)
+app = FastAPI(
+    title="Tomato Live",
+    lifespan=lifespan,
+    description="Create synthetic actors first. Authorize with the relevant bearer token. Prices use integer minor units.",
+    responses={
+        code: {
+            "description": message,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "error": {
+                            "code": str(code),
+                            "message": message,
+                            "details": {},
+                            "request_id": "example",
+                        }
+                    }
+                }
+            },
+        }
+        for code, message in [
+            (401, "Invalid token"),
+            (403, "Forbidden"),
+            (409, "Conflict"),
+            (422, "Invalid input"),
+            (429, "Rate limit"),
+        ]
+    },
+)
 
 
 def check(ok, status=409, msg="Conflict"):
@@ -54,9 +122,11 @@ async def trace(req, call_next):
     req.state.id = uid()
     try:
         res = await call_next(req)
-    except Exception:
-        logging.exception("request %s", req.state.id)
-        return error(req, 500, "Internal error")
+    except (OperationalError, PoolTimeout):
+        res = error(req, 503, "Database unavailable")
+    except Exception as exc:
+        logging.error("request_id=%s exception=%s", req.state.id, type(exc).__name__)
+        res = error(req, 500, "Internal error")
     res.headers["X-Request-ID"] = req.state.id
     return res
 
@@ -158,11 +228,11 @@ class Point(BaseModel):
     lng: float = Field(ge=-180, le=180)
 
 
-class Actors(BaseModel):
+class Actors(BaseModel, extra="forbid", strict=True):
     riders: int = Field(ge=0, le=500)
     restaurants: int = Field(ge=0, le=500)
     customers: int = Field(ge=0, le=500)
-    near: Point
+    near: Point = Field(examples=[{"lat": 19.076, "lng": 72.8777}])
     rider_capacity: int = Field(default=2, ge=1, le=20)
 
 
@@ -219,12 +289,30 @@ def basic(o):
     )
 
 
-@app.post("/api/orders")
+@app.post(
+    "/api/orders",
+    responses={
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "id": "example",
+                        "status": "PLACED",
+                        "total": 250,
+                        "paid": False,
+                        "rider_id": None,
+                    }
+                }
+            }
+        }
+    },
+)
 def create(
     x: Order,
     a: User,
     idempotency_key: Annotated[str, Header(min_length=1, max_length=150)],
 ):
+    """Retry the same body and Idempotency-Key for the original PLACED response."""
     allow(a["role"] == "customer")
     with pool.connection() as d:
         check(
@@ -292,6 +380,7 @@ class Payment(BaseModel):
     },
 )
 async def webhook(request: Request, x_signature: Annotated[str, Header()]):
+    """X-Signature uses t=unix_seconds,v1=hex HMAC-SHA256 over timestamp, dot and exact body bytes. Replay returns 409."""
     raw = await request.body()
     m = re.fullmatch(r"t=([0-9]{1,12}),v1=([a-f0-9]{64})", x_signature)
     check(
@@ -398,11 +487,15 @@ def status(id: str, x: Transition, a: User):
 def ping(id: str, x: Point, a: User):
     rider(a, id)
     with pool.connection() as d:
-        d.execute(
-            "update positions set lat=%s,lng=%s,seen=clock_timestamp() where r=%s",
+        updated = d.execute(
+            "update positions set lat=%s,lng=%s,seen=clock_timestamp() where r=%s returning seen",
             (x.lat, x.lng, id),
         )
-        return {"ok": True}
+        d.execute(
+            "select pg_notify('tomato_tracking',id) from orders where rider=%s and status in ('READY','PICKED_UP')",
+            (id,),
+        )
+        return {"ok": True, "seen": updated.fetchone()["seen"]}
 
 
 @app.get("/api/riders/{id}/offers")
@@ -411,7 +504,7 @@ def offers(id: str, a: User):
     with pool.connection() as d:
         return {
             "offers": d.execute(
-                "select id offer_id,o order_id from offers where r=%s and state='pending' and deadline>clock_timestamp() order by created",
+                "select id offer_id,o order_id,deadline from offers where r=%s and state='pending' and deadline>clock_timestamp() order by created",
                 (id,),
             ).fetchall()
         }
@@ -431,10 +524,13 @@ def accept(id: str, offerId: str, a: User):
         ):
             return basic(o)
         check(o["status"] == "READY" and not o["rider"])
+        # A WHERE predicate on SELECT FOR UPDATE can run before a lock wait.
+        one(d, "select r from positions where r=%s for update", id)
+        one(d, "select id from offers where id=%s for update", offerId)
         check(
             one(
                 d,
-                "select r from positions where r=%s and seen>clock_timestamp()-interval '60 seconds' for update",
+                "select r from positions where r=%s and seen>clock_timestamp()-interval '60 seconds'",
                 id,
             ),
             409,
@@ -443,7 +539,7 @@ def accept(id: str, offerId: str, a: User):
         check(
             one(
                 d,
-                "update offers set state='active' where id=%s and state='pending' and deadline>clock_timestamp() returning id",
+                "update offers set state='active' where id=%s and state='pending' and deadline>clock_timestamp() and exists(select from positions where r=offers.r and seen>clock_timestamp()-interval '60 seconds') returning id",
                 offerId,
             ),
             409,
@@ -455,71 +551,80 @@ def accept(id: str, offerId: str, a: User):
         )
 
 
+@contextmanager
+def consistent():
+    with pool.connection() as d:
+        d.execute("set transaction isolation level repeatable read read only")
+        yield d
+
+
 def snapshot(id, a, owner=False):
     with pool.connection() as d:
-        o = one(
-            d,
-            """select o.*, s.lat shop_lat,s.lng shop_lng,p.lat,p.lng,p.seen,
+        return read_snapshot(d, id, a, owner)
+
+
+def read_snapshot(d, id, a, owner=False):
+    o = one(
+        d,
+        """select o.*, s.lat shop_lat,s.lng shop_lng,p.lat,p.lng,p.seen,
               p.seen<=now()-interval '60 seconds' stale,
               (select jsonb_agg(jsonb_build_object('id',b.id,'dropoff',b.payload->'dropoff'))
                from orders b where b.rider=o.rider and b.s=o.s and b.status=o.status
                and b.status in ('READY','PICKED_UP')) siblings
               from orders o join actors s on s.id=o.s left join positions p on p.r=o.rider
               where o.id=%s""",
-            id,
-        )
-        check(o, 404, "No such order")
-        allow(
-            a["sub"] == o["c"]
-            or (
-                not owner and (a["sub"] in (o["s"], o["rider"]) or a["role"] == "admin")
+        id,
+    )
+    check(o, 404, "No such order")
+    allow(
+        a["sub"] == o["c"]
+        or (not owner and (a["sub"] in (o["s"], o["rider"]) or a["role"] == "admin"))
+    )
+    info = basic(o)
+    info["changed"] = o["changed"]
+    info.update(location=None, eta_seconds=None, batch=False, stale=False)
+    if o["status"] == "DELIVERED":
+        info["eta_seconds"] = 0
+    if o["rider"] and o["status"] in ("READY", "PICKED_UP"):
+        p = {k: o[k] for k in ("lat", "lng", "seen")}
+        info["stale"] = o["stale"]
+        info["location"] = p
+        dest = o["payload"]["dropoff"]
+        shop = {"lat": o["shop_lat"], "lng": o["shop_lng"]}
+
+        def dist(u, v):
+            a, b = map(math.radians, (u["lat"], v["lat"]))
+            dl = math.radians(v["lng"] - u["lng"])
+            h = (
+                math.sin((b - a) / 2) ** 2
+                + math.cos(a) * math.cos(b) * math.sin(dl / 2) ** 2
             )
-        )
-        info = basic(o)
-        info.update(location=None, eta_seconds=None, batch=False, stale=False)
-        if o["status"] == "DELIVERED":
-            info["eta_seconds"] = 0
-        if o["rider"] and o["status"] in ("READY", "PICKED_UP"):
-            p = {k: o[k] for k in ("lat", "lng", "seen")}
-            info["stale"] = o["stale"]
-            info["location"] = p
-            dest = o["payload"]["dropoff"]
-            shop = {"lat": o["shop_lat"], "lng": o["shop_lng"]}
+            return 2 * 6378168 * math.asin(min(1, math.sqrt(h)))
 
-            def dist(u, v):
-                a, b = map(math.radians, (u["lat"], v["lat"]))
-                dl = math.radians(v["lng"] - u["lng"])
-                h = (
-                    math.sin((b - a) / 2) ** 2
-                    + math.cos(a) * math.cos(b) * math.sin(dl / 2) ** 2
-                )
-                return 2 * 6378168 * math.asin(min(1, math.sqrt(h)))
-
-            start = shop if o["status"] == "READY" else p
-            length = dist(start, dest)
-            siblings = o["siblings"] or []
-            if len(siblings) == 2:
-                stops = sorted(
-                    [
-                        (
-                            dist(start, b["dropoff"]),
-                            b["id"],
-                            b["dropoff"],
-                        )
-                        for b in siblings
-                    ]
-                )
-                gap = dist(stops[0][2], stops[1][2])
-                if gap <= 800 and stops[0][0] + gap <= stops[1][0] + 400:
-                    info.update(batch=True, stop=1 if stops[0][1] == id else 2)
-                    if info["stop"] == 2:
-                        length = stops[0][0] + gap + 150
-            if not info["stale"]:
-                info["eta_seconds"] = math.ceil(
-                    (length + (dist(p, shop) + 300 if o["status"] == "READY" else 0))
-                    / 5
-                )
-        return info
+        start = shop if o["status"] == "READY" else p
+        length = dist(start, dest)
+        siblings = o["siblings"] or []
+        if len(siblings) == 2:
+            stops = sorted(
+                [
+                    (
+                        dist(start, b["dropoff"]),
+                        b["id"],
+                        b["dropoff"],
+                    )
+                    for b in siblings
+                ]
+            )
+            gap = dist(stops[0][2], stops[1][2])
+            if gap <= 800 and stops[0][0] + gap <= stops[1][0] + 400:
+                info.update(batch=True, stop=1 if stops[0][1] == id else 2)
+                if info["stop"] == 2:
+                    length = stops[0][0] + gap + 150
+        if not info["stale"]:
+            info["eta_seconds"] = math.ceil(
+                (length + (dist(p, shop) + 300 if o["status"] == "READY" else 0)) / 5
+            )
+    return info
 
 
 @app.get("/api/orders/{id}")
@@ -536,24 +641,38 @@ def track(id: str, a: User):
     first = snapshot(id, a, True)
 
     async def stream():
-        import asyncio
+        signal = asyncio.Event()
+        readers[id].add(signal)
+        try:
+            async for frame in frames(signal):
+                yield frame
+        finally:
+            readers[id].discard(signal)
+            if not readers[id]:
+                del readers[id]
+
+    async def frames(signal):
         import hashlib
         from starlette.concurrency import run_in_threadpool
 
         prev = None
         current = first
-        beats = 0
+        heartbeat = time.monotonic() + 10
         while a["exp"] > time.time():
             data = json.dumps(current, default=str)
             if prev != data:
                 yield f"id: {hashlib.sha256(data.encode()).hexdigest()[:20]}\nevent: snapshot\ndata: {data}\n\n"
                 prev = data
-            elif beats % 20 == 0:
+            elif time.monotonic() >= heartbeat:
+                heartbeat = time.monotonic() + 10
                 yield ": keepalive\n\n"
             if current["status"] in ("DELIVERED", "CANCELLED"):
                 break
-            await asyncio.sleep(0.5)
-            beats += 1
+            try:
+                await asyncio.wait_for(signal.wait(), timeout=0.5)
+            except TimeoutError:
+                pass
+            signal.clear()
             current = await run_in_threadpool(snapshot, id, a, True)
 
     return StreamingResponse(
@@ -569,8 +688,8 @@ class Question(BaseModel):
 
 
 def evidence(id, a):
-    s = snapshot(id, a)
-    with pool.connection() as d:
+    with consistent() as d:
+        s = read_snapshot(d, id, a, a["role"] != "admin")
         events = d.execute(
             "select kind,at from events where o=%s order by seq desc limit 12", (id,)
         ).fetchall()
@@ -584,7 +703,7 @@ def evidence(id, a):
     if s["stale"]:
         reason = "STALE_LOCATION"
     elif s["status"] == "READY" and not s["rider_id"]:
-        if kinds[0] == "no_candidate":
+        if kinds and kinds[0] == "no_candidate":
             reason = "NO_ELIGIBLE_RIDER"
         elif "expired" in kinds:
             reason = "OFFER_TIMEOUT"
@@ -614,17 +733,32 @@ def delays(a: User):
 
 
 @app.get("/api/admin/metrics")
-def metrics(a: User):
+async def metrics(a: User):
+    from starlette.concurrency import run_in_threadpool
+
     allow(a["role"] == "admin")
+    row = await run_in_threadpool(measure)
+    stats = pool.get_stats()
+    row["pool_wait_ms"] = stats.get("requests_wait_ms", 0)
+    row["pool_available"] = stats.get("pool_available", 0)
+    row["active_streams"] = sum(map(len, readers.values()))
+    return row
+
+
+def measure():
     with pool.connection() as d:
         return one(
             d,
             """select (select count(*) from positions where seen<=now()-interval '60 seconds') stale,
+  (select count(*) from offers f join orders o on o.id=f.o
+    where (f.state='active' and (o.rider is distinct from f.r or o.status not in ('READY','PICKED_UP')))
+       or (f.state='pending' and (o.rider is not null or o.status<>'READY'))) inconsistent_claims,
+  (select count(*) from jobs where failures>=5) failed_jobs,
   (select count(*) from jobs where due<=now()) backlog,
   (select count(*) from offers where state='expired') expired,
   (select max(extract(epoch from now()-due)) from jobs where due<now()) oldest_due_seconds,
   (select percentile_cont(.95) within group(order by extract(epoch from f.created-e.at))
-  from offers f join events e on f.o=e.o where e.kind='READY') offer_p95_seconds""",
+  from (select o,min(at) created from events where kind='offered' group by o) f join events e on f.o=e.o where e.kind='READY') offer_p95_seconds""",
         )
 
 
@@ -632,24 +766,24 @@ def metrics(a: User):
 def route(id: str, a: User):
     """Return just this rider's active stops, ordered by recommended delivery sequence."""
     rider(a, id)
-    with pool.connection() as d:
+    with consistent() as d:
         rows = d.execute(
             "select id,s,payload from orders where rider=%s and status in ('READY','PICKED_UP') order by changed",
             (id,),
         ).fetchall()
-    stops = []
-    for row in rows:
-        info = snapshot(row["id"], a)
-        if info["status"] in ("READY", "PICKED_UP"):
-            stops.append(
-                dict(
-                    order_id=row["id"],
-                    restaurant_id=row["s"],
-                    dropoff=row["payload"]["dropoff"],
-                    batch=info["batch"],
-                    stop=info.get("stop", 1),
-                    status=info["status"],
-                    eta_seconds=info["eta_seconds"],
+        stops = []
+        for row in rows:
+            info = read_snapshot(d, row["id"], a)
+            if info["status"] in ("READY", "PICKED_UP"):
+                stops.append(
+                    dict(
+                        order_id=row["id"],
+                        restaurant_id=row["s"],
+                        dropoff=row["payload"]["dropoff"],
+                        batch=info["batch"],
+                        stop=info.get("stop", 1),
+                        status=info["status"],
+                        eta_seconds=info["eta_seconds"],
+                    )
                 )
-            )
-    return {"stops": sorted(stops, key=lambda item: item["stop"])}
+        return {"stops": sorted(stops, key=lambda item: item["stop"])}

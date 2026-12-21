@@ -7,6 +7,9 @@ BASE = float(os.getenv("RADIUS_M", "3000"))
 MAX = float(os.getenv("MAX_RADIUS_M", "6000"))
 
 
+CLAIM = "select * from jobs where due<=clock_timestamp() and failures<5 order by due,o limit 1 for update skip locked"
+
+
 def dispatch(d, j):
     o = j["o"]
     order = one(d, "select * from orders where id=%s for update", o)
@@ -31,15 +34,18 @@ def dispatch(d, j):
     pressure = one(
         d,
         """select count(*) as waiting from jobs j join orders a on a.id=j.o join actors s on s.id=a.s
- where j.due<=now() and earth_distance(ll_to_earth(s.lat,s.lng),%s::earth)<=%s""",
+ where j.due<=clock_timestamp() and j.failures<5 and a.status='READY' and a.rider is null and earth_distance(ll_to_earth(s.lat,s.lng),%s::earth)<=%s""",
         center,
         BASE,
     )["waiting"]
     free = one(
         d,
-        """select count(*) as n from slots x join positions p using(r) where seen>now()-interval '60 seconds'
+        """select count(*) as n from slots x join positions p using(r) where seen>clock_timestamp()-interval '60 seconds'
+ and not exists(select from offers where o=%s and r=x.r and wave=%s)
  and earth_distance(ll_to_earth(lat,lng),%s::earth)<=%s and not exists
  (select from offers f where f.r=x.r and f.n=x.n and state in ('pending','active'))""",
+        o,
+        j["wave"],
         center,
         BASE,
     )["n"]
@@ -73,6 +79,9 @@ def dispatch(d, j):
             j["wave"],
         )
         if not candidate:
+            if radius < MAX:
+                radius = MAX
+                continue
             break
         r = candidate["r"]
         skipped.append(r)
@@ -100,6 +109,9 @@ def dispatch(d, j):
             "offered",
             r=r,
             slot=slot["n"],
+            wave=j["wave"],
+            pressure=pressure,
+            free=free,
             radius=radius,
             meters=candidate["meters"],
         )
@@ -117,7 +129,7 @@ def tick():
     with pool.connection() as d:
         j = one(
             d,
-            "select * from jobs where due<=clock_timestamp() and failures<5 order by due limit 1 for update skip locked",
+            CLAIM,
         )
         if not j:
             return False

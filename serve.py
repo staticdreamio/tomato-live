@@ -46,7 +46,7 @@ def local_database():
 
 
 def main():
-    os.environ.setdefault("LOCAL_RATE_LIMITS","1")
+    os.environ.setdefault("LOCAL_RATE_LIMITS", "1")
     subprocess.run([sys.executable, "db.py"], check=True)
     children = []
 

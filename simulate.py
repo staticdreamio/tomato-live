@@ -6,7 +6,10 @@ import hmac
 import json
 import uuid
 import random
-import sys
+import argparse
+import subprocess
+from pathlib import Path
+from audit import percentiles, verify
 import collections
 from dotenv import load_dotenv
 
@@ -39,10 +42,11 @@ def payload(s, p):
     )
 
 
-async def main(mode):
+async def main(mode, seed, output, independent=False):
     count, period = (300, 120) if mode == "eval" else (200, 40)
     center = dict(lat=18.5, lng=73.8)
-    rng = random.Random(42)
+    cadence = []
+    seen = set()
     limits = httpx.Limits(
         max_connections=160, max_keepalive_connections=130, keepalive_expiry=15
     )
@@ -102,7 +106,9 @@ async def main(mode):
         async def deliver(r, offer):
             nonlocal peak, expired
             id = offer["order_id"]
-            latencies.append(time.monotonic() - ready[id])
+            if id not in seen:
+                seen.add(id)
+                latencies.append(time.monotonic() - ready[id])
             result = await call(
                 "riders/" + r["id"] + "/offers/" + offer["offer_id"] + "/accept", r, {}
             )
@@ -120,12 +126,41 @@ async def main(mode):
             active[r["id"]] -= 1
             done.add(id)
 
-        async def drive(r):
+        stopped = asyncio.Event()
+
+        async def movement(i, r):
+            rng = random.Random(seed * 1000 + i)
+            due = start + rng.random()
+            last = None
+            while not stopped.is_set():
+                try:
+                    await asyncio.wait_for(
+                        stopped.wait(), max(0, due - time.monotonic())
+                    )
+                    break
+                except TimeoutError:
+                    pass
+                await call(
+                    "riders/" + r["id"] + "/location",
+                    r,
+                    dict(
+                        lat=center["lat"] + rng.uniform(-0.005, 0.005),
+                        lng=center["lng"] + rng.uniform(-0.005, 0.005),
+                    ),
+                )
+                now = time.monotonic()
+                if last is not None:
+                    cadence.append(now - last)
+                last = now
+                due += 5
+
+        async def drive(i, r):
+            rng = random.Random(seed * 1000 + i)
             path = "riders/" + r["id"]
             await asyncio.sleep(rng.random())
             last = 0
             while len(done) < count and time.monotonic() - start < period + 65:
-                if time.monotonic() - last >= 5:
+                if not independent and time.monotonic() - last >= 5:
                     await call(
                         path + "/location",
                         r,
@@ -134,36 +169,83 @@ async def main(mode):
                             lng=center["lng"] + rng.uniform(-0.005, 0.005),
                         ),
                     )
-                    last = time.monotonic()
+                    now = time.monotonic()
+                    if last:
+                        cadence.append(now - last)
+                    last = now
                 offers = (await call(path + "/offers", r))["offers"]
                 await asyncio.gather(*(deliver(r, f) for f in offers))
                 await asyncio.sleep(2 if URL.startswith("https://") else 0.8)
 
+        movers = (
+            [asyncio.create_task(movement(i, r)) for i, r in enumerate(riders)]
+            if independent
+            else []
+        )
         await asyncio.gather(
             *(create(i, c) for i, c in enumerate(actors["customers"])),
-            *(drive(r) for r in riders),
+            *(drive(i, r) for i, r in enumerate(riders)),
         )
-        print(
-            json.dumps(
-                dict(
-                    created=len(ready),
-                    offered=len(latencies),
-                    accepted=len(owners),
-                    expired_accepts=expired,
-                    completed=len(done),
-                    unresolved=count - len(done),
-                    peak=peak,
-                    elapsed=time.monotonic() - start,
-                    observed_seconds={
-                        str(p): sorted(latencies)[int((len(latencies) - 1) * p / 100)]
-                        for p in (50, 95, 99)
-                    },
-                ),
-                indent=2,
-            )
+        stopped.set()
+        await asyncio.gather(*movers)
+        elapsed = time.monotonic() - start
+        report = dict(
+            mode=mode,
+            independent_movement=independent,
+            seed=seed,
+            created=len(ready),
+            offered=len(seen),
+            accepted=len(owners),
+            expired_accepts=expired,
+            completed=len(done),
+            unresolved=count - len(done),
+            peak=peak,
+            elapsed=elapsed,
+            drain=elapsed - (max(ready.values()) - start),
+            observed_seconds=percentiles(latencies),
+            ping_seconds=percentiles(cadence),
+            ping_intervals=len(cadence),
         )
-        assert len(done) == count
+        if os.getenv("TOMATO_ISOLATED") == "1":
+            report["audit"] = verify(owners, output)
+            try:
+                report["base"] = subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
+                ).strip()
+            except (OSError, subprocess.CalledProcessError):
+                report["base"] = None
+        save(report, output)
+        assert len(done) == count and not expired
+
+
+def save(report, output):
+    text = json.dumps(report, indent=2)
+    print(text)
+    if output:
+        Path(output).write_text(text + "\n")
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "default"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "mode",
+        nargs="?",
+        default="default",
+        choices=["default", "eval", "fault", "hotspot", "fanout"],
+    )
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--output")
+    parser.add_argument(
+        "--independent",
+        action="store_true",
+        help="schedule pings separately from pickup and delivery",
+    )
+    args = parser.parse_args()
+    if args.mode in ("default", "eval"):
+        asyncio.run(main(args.mode, args.seed, args.output, args.independent))
+    else:
+        if os.getenv("TOMATO_ISOLATED") != "1":
+            parser.error("use python local.py for isolated scenarios")
+        from scenarios import run
+
+        save(run(args.mode), args.output)
