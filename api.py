@@ -20,6 +20,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.openapi.docs import (
+    get_swagger_ui_html,
+    get_swagger_ui_oauth2_redirect_html,
+)
 from pathlib import Path
 from starlette.exceptions import HTTPException as StarError
 from pydantic import BaseModel, Field, ValidationError
@@ -72,6 +76,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Tomato Live",
+    docs_url=None,
     lifespan=lifespan,
     description="Create synthetic actors first. Authorize with the relevant bearer token. Prices use integer minor units.",
     responses={
@@ -230,6 +235,24 @@ def rider(a, id):
 
 WEB = Path(__file__).resolve().parent / "web"
 app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+
+@app.get("/docs", include_in_schema=False)
+def swagger_ui_html(request: Request):
+    prefix = request.scope.get("root_path", "").rstrip("/")
+    return get_swagger_ui_html(
+        openapi_url=prefix + app.openapi_url,
+        title=app.title + " - Swagger UI",
+        swagger_css_url=prefix + "/static/docs.css",
+        swagger_favicon_url=prefix + "/static/assets/tomato.svg",
+        oauth2_redirect_url=prefix + app.swagger_ui_oauth2_redirect_url,
+        swagger_ui_parameters=app.swagger_ui_parameters,
+    )
+
+
+@app.get(app.swagger_ui_oauth2_redirect_url, include_in_schema=False)
+def swagger_ui_redirect():
+    return get_swagger_ui_oauth2_redirect_html()
 
 
 @app.get("/", include_in_schema=False)

@@ -1,8 +1,12 @@
 # Tomato Live | Release checks
 
-[Open the demo](https://tomato-live-studio.onrender.com/) · [Application source](https://github.com/staticdreamio/tomato-live/tree/42b87f754711a5a3df78eca2748e9e13cc2b0acf) · [GitHub checks](https://github.com/staticdreamio/tomato-live/actions/runs/50838150167) · [Local measurements](evidence/release-workloads.json)
+[Open the demo](https://tomato-live-studio.onrender.com/) · [Verified studio baseline](https://github.com/staticdreamio/tomato-live/tree/42b87f754711a5a3df78eca2748e9e13cc2b0acf) · [GitHub checks](https://github.com/staticdreamio/tomato-live/actions/runs/50838150167) · [Local measurements](evidence/release-workloads.json)
 
 The deployed browser passed a fresh desktop order with a reload during assignment, a mobile timeout and the two-order checks. Reflow checks covered widths of 375, 390, 768 and 1440 pixels. A fingerprint of a previously paid delivery matched before and after deployment. Final checks found zero pending or active reservations, failed jobs, inconsistent claims, backlog and active streams.
+
+### API reference follow-up
+
+After the studio rollout, expanding the stream example in the default API reference produced a 401-pixel document on a 390-pixel screen. The follow-up keeps the built-in Swagger generator and adds a responsive stylesheet. The local browser check opened all 14 operations at the same time at 320, 375, 390, 768 and 1440 pixels. Document width matched viewport width each time. The bearer dialog and stream example were also checked. The web verifier now requests eight assets including this stylesheet. The [branch checks](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) record the final build.
 
 ## A 90-second demonstration
 
@@ -87,4 +91,4 @@ The original deployment follows main. The earlier candidate follows codex/releas
 
 Review [the scheduled health check](../.github/workflows/studio-health.yml) for failures. It probes the public worker and retries once. The database also records the latest completed probe in tomato_ops.studio_status. A failed Actions run is visible in GitHub. Personal notification settings determine who receives alerts. Free hosting can sleep and the scheduler may run late.
 
-If a deployment fails, select the studio alone and redeploy **0d205eeb6fe9b7cc5e2fc522c99c815a46a62208**. This change adds no application migration. Leave the schema, credentials and other services unchanged. Use that revision's verifier after rollback. Confirm health, a previously delivered order, signed payment and tracking. For a persistent failure follow the [recovery runbook](../ARCHITECTURE.md#recovery-runbook).
+If the reference update fails, select the studio alone and redeploy **42b87f754711a5a3df78eca2748e9e13cc2b0acf**. The earlier fallback before the Checks view is 0d205eeb6fe9b7cc5e2fc522c99c815a46a62208. This change adds no application migration. Leave the schema, credentials and other services unchanged. Use that revision's verifier after rollback. Confirm health, a previously delivered order, signed payment and tracking. For a persistent failure follow the [recovery runbook](../ARCHITECTURE.md#recovery-runbook).

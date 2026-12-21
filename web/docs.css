@@ -1,0 +1,73 @@
+@import url("https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css");
+
+@media (max-width: 800px) {
+  .swagger-ui .wrapper { padding-inline: 12px; }
+  .swagger-ui .opblock,
+  .swagger-ui .dialog-ux { overflow-wrap: anywhere; }
+  .swagger-ui .opblock-summary > *,
+  .swagger-ui .opblock-summary-control,
+  .swagger-ui .opblock-body *,
+  .swagger-ui .dialog-ux .modal-ux * { min-width: 0; }
+  .swagger-ui .opblock .opblock-summary-path,
+  .swagger-ui .opblock .opblock-summary-path > *,
+  .swagger-ui .opblock .opblock-summary-path a,
+  .swagger-ui .opblock .opblock-summary-path a span {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .swagger-ui .opblock .opblock-summary-method { min-width: 64px; }
+  .swagger-ui .opblock .opblock-section-header,
+  .swagger-ui .response-control-media-type,
+  .swagger-ui .response-control-examples,
+  .swagger-ui .auth-btn-wrapper { flex-wrap: wrap; gap: 6px; }
+  .swagger-ui .opblock .opblock-section-header,
+  .swagger-ui .opblock .responses-inner,
+  .swagger-ui .opblock .parameters-container .table-container,
+  .swagger-ui .opblock .opblock-description-wrapper { padding-inline: 10px; }
+
+  /* This API defines no OpenAPI response links. Reserve space for the payload. */
+  .swagger-ui .responses-table .response-col_links { display: none; }
+  .swagger-ui table.responses-table,
+  .swagger-ui table.parameters { width: 100%; table-layout: fixed; }
+  .swagger-ui .responses-table .response-col_status { width: 48px; }
+  .swagger-ui .responses-table .response-col_description { width: auto; }
+  .swagger-ui .parameters .parameters-col_name { width: 36%; }
+  .swagger-ui .opblock table td,
+  .swagger-ui .opblock table th {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-inline-end: 5px;
+  }
+  .swagger-ui .opblock .parameter__name.required::after { white-space: normal; }
+  .swagger-ui .opblock :is(select, input, textarea, .content-type-wrapper,
+    .response-control-media-type, .model-example, .model-box, .highlight-code),
+  .swagger-ui .dialog-ux .modal-ux :is(input, select, .auth-container) {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .swagger-ui .opblock select { white-space: normal; overflow-wrap: anywhere; }
+  .swagger-ui .opblock .model-box,
+  .swagger-ui .opblock .highlight-code,
+  .swagger-ui .opblock pre {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .swagger-ui .opblock pre,
+  .swagger-ui .opblock pre code { white-space: pre; overflow-wrap: normal; }
+  .swagger-ui .dialog-ux .modal-ux { width: calc(100% - 24px); }
+}
+
+@media (max-width: 540px) {
+  .swagger-ui .opblock-summary-control { flex-wrap: wrap; }
+  .swagger-ui .opblock .opblock-summary-path { flex: 1 1 50%; font-size: 13px; }
+  .swagger-ui .opblock .opblock-summary-description { flex-basis: 100%; padding: 6px 0 0; }
+  .swagger-ui .opblock .opblock-section-header label { max-width: 100%; flex-wrap: wrap; }
+  .swagger-ui .opblock .responses-inner .response-control-media-type__accept-message {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .swagger-ui .dialog-ux .modal-ux .modal-ux-content { padding-inline: 12px; }
+  .swagger-ui .dialog-ux .modal-ux .auth-container { padding-inline: 0; }
+}

@@ -61,11 +61,13 @@ def main(local=False):
             "map.js",
             "map.svg",
             "styles.css",
+            "docs.css",
             "assets/menu.jpg",
         ):
             asset = client.get("/static/" + name)
             assert asset.status_code == 200 and asset.content, name
-        print("Demo and seven assets loaded")
+        assert "/static/docs.css" in client.get("/docs").raise_for_status().text
+        print("Demo, API reference and eight assets loaded")
         schema = client.get("/openapi.json").raise_for_status().json()
     required = {
         (method.upper(), path)

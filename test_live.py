@@ -960,6 +960,15 @@ def test_strict_audit():
             replay([row for row in rows if row[1] != missing], **args)
 
 
+def test_reference_assets():
+    markup = http.get(origin + "/docs").raise_for_status().text
+    assert "/static/docs.css" in markup and "/openapi.json" in markup
+    css = http.get(origin + "/static/docs.css").raise_for_status()
+    assert "text/css" in css.headers["content-type"] and ".responses-table" in css.text
+    assert http.get(origin + "/docs/oauth2-redirect").is_success
+    assert http.get(origin + "/redoc").is_success
+
+
 def test_openapi_contract():
     schema = http.get(origin + "/openapi.json").raise_for_status().json()
     from verify_live import EXPECTED
