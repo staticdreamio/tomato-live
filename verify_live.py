@@ -3,6 +3,7 @@
 import os
 import re
 import time
+import uuid
 from urllib.parse import urlparse
 
 import httpx
@@ -30,6 +31,63 @@ POST /api/support/ask
 GET /api/admin/delays
 GET /api/admin/metrics""".splitlines()
 }
+
+
+def check_evaluator(client, local):
+    """Exercise the default actor contract without placing work on the shared queue."""
+    # Keep synthetic riders away from the demo city on a hosted instance.
+    point = {"lat": 19.076, "lng": 72.8777} if local else {"lat": -52, "lng": -123}
+    counts = {"riders": 2, "restaurants": 1, "customers": 1}
+    response = client.post(
+        "/api/eval/actors", json={**counts, "near": point, "rider_capacity": 2}
+    )
+    assert response.status_code == 200
+    group = response.json()
+    for role, count in counts.items():
+        assert isinstance(group[role], list) and len(group[role]) == count
+    actors = [actor for role in counts for actor in group[role]]
+    for field in ("id", "token"):
+        values = [a[field] for a in actors]
+        assert all(isinstance(v, str) and v for v in values)
+        assert len(set(values)) == len(actors)
+
+    def bearer(actor):
+        return {"Authorization": "Bearer " + actor["token"]}
+
+    for rider in group["riders"]:
+        assert rider["capacity"] == 2
+        base = "/api/riders/" + rider["id"]
+        headers = bearer(rider)
+        ping = client.post(base + "/location", json=point, headers=headers)
+        assert ping.status_code == 200 and ping.json()["seen"]
+        offers = client.get(base + "/offers", headers=headers)
+        assert offers.status_code == 200 and isinstance(offers.json()["offers"], list)
+
+    shop = group["restaurants"][0]
+    headers = bearer(group["customers"][0]) | {"Idempotency-Key": uuid.uuid4().hex}
+    body = {
+        "restaurant_id": shop["id"],
+        "items": [{"quantity": 2, "unit_price": 125}],
+        "dropoff": point,
+    }
+    response = client.post("/api/orders", json=body, headers=headers)
+    assert response.status_code == 200
+    order = response.json()
+    url = "/api/orders/" + order["id"]
+    try:
+        assert order["status"] == "PLACED" and order["total"] == 250
+        repeat = client.post("/api/orders", json=body, headers=headers)
+        assert repeat.status_code == 200 and repeat.json() == order
+        read = client.get(url, headers=bearer(shop))
+        assert read.status_code == 200 and read.json()["id"] == order["id"]
+    finally:
+        end = client.post(
+            url + "/status", json={"status": "CANCELLED"}, headers=bearer(shop)
+        )
+        assert end.status_code == 200 and end.json()["status"] == "CANCELLED"
+    print(
+        "Default actor request, four distinct identities, tokens, capacity, retry and cancellation verified"
+    )
 
 
 def main(local=False):
@@ -69,6 +127,7 @@ def main(local=False):
         assert "/static/docs.css" in client.get("/docs").raise_for_status().text
         print("Demo, API reference and eight assets loaded")
         schema = client.get("/openapi.json").raise_for_status().json()
+        check_evaluator(client, local)
     required = {
         (method.upper(), path)
         for path, ops in schema["paths"].items()
@@ -98,7 +157,13 @@ def main(local=False):
             if request.url.path.endswith("/track"):
                 assert response.headers["content-type"].startswith("text/event-stream")
             elif request.url.path.endswith("/offers"):
-                assert isinstance(response.json()["offers"], list)
+                offers = response.json()["offers"]
+                assert isinstance(offers, list)
+                for offer in offers:
+                    assert all(
+                        isinstance(offer[k], str) and offer[k]
+                        for k in ("offer_id", "order_id", "deadline")
+                    )
             elif request.url.path.endswith("/orders"):
                 obj = response.json()
                 assert isinstance(obj["id"], str) and obj["status"] == "PLACED"

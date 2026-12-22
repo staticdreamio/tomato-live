@@ -1,5 +1,13 @@
 # Tomato Live | Release checks
 
+## 22 December · Dispatch and tracking
+
+See the [current verification tracker](coverage.md), [latest integration runs](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) and [replayable measurement](evidence/studio-2026-12-22.json). The previous working Studio revision is [93762fc](https://github.com/staticdreamio/tomato-live/commit/93762fc12d62b1002ae46b5bad2b81f7abb2274f). This update needs no migration or configuration change.
+
+To roll back this update, redeploy `93762fc12d62b1002ae46b5bad2b81f7abb2274f` on **tomato-live-studio** alone. Keep the persistent schema and environment intact. Check /health and a previously paid order, then run that revision’s verifier and timeout demo. The new verifier checks timestamp parity that the previous revision did not guarantee.
+
+## Earlier baseline · 21 December
+
 [Open the demo](https://tomato-live-studio.onrender.com/) · [Verified studio baseline](https://github.com/staticdreamio/tomato-live/tree/42b87f754711a5a3df78eca2748e9e13cc2b0acf) · [GitHub checks](https://github.com/staticdreamio/tomato-live/actions/runs/50838150167) · [Local measurements](evidence/release-workloads.json)
 
 The deployed browser passed a fresh desktop order with a reload during assignment, a mobile timeout and the two-order checks. Reflow checks covered widths of 375, 390, 768 and 1440 pixels. A fingerprint of a previously paid delivery matched before and after deployment. Final checks found zero pending or active reservations, failed jobs, inconsistent claims, backlog and active streams.

@@ -1,0 +1,83 @@
+{
+  "mode": "eval",
+  "independent_movement": true,
+  "seed": 42,
+  "created": 300,
+  "offered": 300,
+  "accepted": 300,
+  "expired_accepts": 0,
+  "completed": 300,
+  "unresolved": 0,
+  "peak": 2,
+  "elapsed": 122.51263159996597,
+  "scheduled_seconds": 120,
+  "create_span_seconds": 119.60508700000355,
+  "last_ready_seconds": 119.7490915999515,
+  "drain": 2.7635400000144728,
+  "added_rtt_ms": 0,
+  "profile": "studio",
+  "observed_seconds": {
+    "50": 0.41350729996338487,
+    "95": 0.8396501999814063,
+    "99": 0.8957422000239603
+  },
+  "ping_seconds": {
+    "50": 5.000455199973658,
+    "95": 5.041704799979925,
+    "99": 5.07678709999891
+  },
+  "ping_intervals": 2400,
+  "poll_seconds": {
+    "50": 0.8182161999866366,
+    "95": 0.8505559000186622,
+    "99": 0.8802875999826938
+  },
+  "ready_http_seconds": {
+    "50": 0.006300900015048683,
+    "95": 0.01700749999145046,
+    "99": 0.03753649996360764
+  },
+  "loop_lag_seconds": {
+    "50": 0.0037968999822624028,
+    "95": 0.012664100038819015,
+    "99": 0.015259200008586049
+  },
+  "http_concurrency": 24,
+  "read_retries": 0,
+  "client_queue_seconds": {
+    "50": 3.300025127828121e-06,
+    "95": 8.899951353669167e-06,
+    "99": 1.4500052202492952e-05
+  },
+  "api_pool_wait_ms_total": 287,
+  "audit": {
+    "events": {
+      "PLACED": 300,
+      "paid": 300,
+      "ACCEPTED": 300,
+      "READY": 300,
+      "offered": 300,
+      "peak": 2,
+      "assigned": 300,
+      "PICKED_UP": 300,
+      "DELIVERED": 300
+    },
+    "winners": 300,
+    "unique_offered": 300,
+    "unoffered": 0,
+    "server_seconds": {
+      "50": 0.05795001983642578,
+      "95": 0.10843586921691895,
+      "99": 0.11798214912414551
+    },
+    "remaining": 0,
+    "postgres": 170006,
+    "reassignment_seconds": {
+      "50": null,
+      "95": null,
+      "99": null
+    }
+  },
+  "base": "9f2ebb64f798e226ff1702daac67f1d05ff23c42",
+  "within_latency_targets": true
+}

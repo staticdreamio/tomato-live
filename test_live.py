@@ -427,6 +427,19 @@ def test_demo():
     main(local=True)
 
 
+def test_release_checks_need_assertions():
+    import subprocess
+    import sys
+
+    for entrypoint in ("demo", "verify_live"):
+        result = subprocess.run(
+            [sys.executable, "-O", "-c", "import " + entrypoint],
+            capture_output=True,
+            timeout=10,
+        )
+        assert result.returncode != 0 and b"Remove -O" in result.stderr
+
+
 def test_cross_radius():
     p, s, c, _, (a, b) = fixture(22, 2, 1)
     for r, km in [(a, 1), (b, 4)]:

@@ -13,7 +13,7 @@ Tomato Live follows a delivery from checkout to drop-off. The browser runs a rea
 
 In **Order support**, try “What is slowing down my order?” and expand **View evidence** to see the tools and server time. A resolved expiry is historical. An unknown reason means there is no current verified cause.
 
-See the [release report](docs/release-checks.md) for the deployed commit, test results and rollback procedure. The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
+See the [verification tracker](docs/coverage.md) for current results and [release checks](docs/release-checks.md) for the rollback procedure. The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
 
 ## Feature status
 
@@ -102,6 +102,8 @@ The response has the following shape. The identifiers and tokens below are place
 
 There are no reusable passwords. Each call creates fresh synthetic identities. Customers use customers[0].token for orders, support and tracking. The restaurant uses restaurants[0].token for acceptance and readiness. Each rider uses their own token for positions, offers, pickup and delivery. The browser provisions its own separate group. The unmodified example above shares the evaluation city across calls. For concurrent private demonstrations add `"isolated":true` to the request.
 
+Run `python local.py -m pytest -q -s -k "test_demo or test_locked_orders"` to exercise this request and the blocked-order regression. The verifier checks four distinct identities, capacity, all four tokens, an idempotent retry and cancellation before dispatch. The hosted check uses a remote test coordinate to keep its temporary riders away from Mumbai. The paid delivery runs in its own group and compares the same order across live tracking, REST and support.
+
 The result contains riders, restaurants and customers with id and token, plus rider capacity. Use the appropriate token in Swagger Authorize or Authorization bearer headers. Tokens expire after 24 hours. Admin tokens are only issued from a trusted shell using `python -c "from db import token; print(token('ops','admin'))"` in the API environment. Never publish them.
 
 ```sh
@@ -147,5 +149,10 @@ Run sequentially. Pings and offer polling run independently from service. Use --
 ## Support configuration
 
 By default a small local text classifier chooses read tools with no network calls. Set MODEL_ENABLED=1, OPENAI_API_KEY and MODEL to opt into hosted function selection. MODEL_URL can specify a compatible chat completions endpoint. This sends the question to that provider. Only zero-argument allowlisted tools can run. Provider errors use the local fallback. Status and ETA are rendered from authorized data. See support.py for the training examples and test_support.py for routing and failure cases.
+
+## AI usage log
+
+- **21 Dec** — I used Codex to develop the FastAPI routes, PostgreSQL worker, browser demo, tests and documentation. The [integration workflow](.github/workflows/integration.yml) exercises real database transactions, replays reservation histories and runs the browser journeys.
+- **22 Dec** — I used Codex to reproduce and fix a dispatch stall. The first query skipped locked jobs but could still wait on a locked order. The [regression test](test_live.py) holds two orders open while a third expires, then checks all three reassignments. I kept support on the free local classifier.
 
 See [architecture](ARCHITECTURE.md), [coverage](docs/coverage.md) and [walkthrough](docs/walkthrough.md).

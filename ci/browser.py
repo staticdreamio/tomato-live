@@ -5,6 +5,8 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+if not __debug__:
+    raise RuntimeError("Browser verification requires assertions. Remove -O.")
 
 BASE = os.getenv("DEMO_ORIGIN", "http://127.0.0.1:" + os.getenv("TEST_PORT", "8765"))
 assert BASE in (
@@ -22,6 +24,11 @@ def run(browser, name, width, height, scenario):
     expect(page.locator("#connection")).to_have_text("System online", timeout=95000)
     page.locator("#scenario").select_option(scenario)
     page.screenshot(path=SHOTS / f"{name}.png", full_page=True)
+    if scenario == "standard":
+        page.locator("#more").click()
+        expect(page.locator("#total")).to_have_text("₹698")
+        page.locator("#step").click()
+        expect(page.locator("#status")).to_have_text("Placed", timeout=20000)
     page.locator("#run").click()
     expect(page.locator("#status")).to_have_text("Offered", timeout=20000)
     if scenario == "timeout":
@@ -38,12 +45,24 @@ def run(browser, name, width, height, scenario):
         page.screenshot(path=SHOTS / "support-evidence.png", full_page=True)
         page.reload()
         expect(page.locator("#stream")).to_have_text("Live tracking", timeout=10000)
+        expect(page.locator("#total")).to_have_text("₹698")
         if page.locator("#run").is_enabled() and page.locator(
             "#run"
         ).inner_text().strip().lower().startswith(("resume", "run", "continue")):
             page.locator("#run").click()
     expect(page.locator("#status")).to_have_text("In transit", timeout=20000)
     expect(page.locator("#status")).to_have_text("Delivered", timeout=20000)
+    if scenario == "timeout":
+        page.get_by_role("button", name="Why is it delayed?").click()
+        reply = page.locator("#messages .reply").last
+        expect(reply).to_contain_text("An earlier rider offer expired.", timeout=15000)
+        expect(reply).to_contain_text("delivered")
+        expect(reply).to_contain_text("no confirmed cause of delay")
+        page.locator("#messages .evidence summary").last.click()
+        expect(page.locator("#messages .evidence[open]").last).to_contain_text(
+            "get_delay, get_timeline"
+        )
+        page.screenshot(path=SHOTS / "timeout-evidence.png", full_page=True)
     page.locator("nav [data-view=activity]").click()
     events = page.locator("#events")
     expect(events).to_contain_text("Delivered")

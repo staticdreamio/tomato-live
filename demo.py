@@ -9,6 +9,9 @@ import secrets
 import httpx
 from simulate import URL, signed, auth, payload
 
+if not __debug__:
+    raise RuntimeError("Demo and release verification require assertions. Remove -O.")
+
 
 def demo():
     start = time.monotonic()
@@ -137,8 +140,19 @@ def demo():
             show("movement", 11.202, update["location"]["lat"])
             print("ETA seconds", initial["eta_seconds"], "to", update["eta_seconds"])
             assert initial["eta_seconds"] != update["eta_seconds"]
+        current = (
+            client.get("orders/" + o["id"], headers=auth(customer))
+            .raise_for_status()
+            .json()
+        )
+        show("tracking matches order details", True, update == current)
         for q in ["Where is my order?", "Why is it late?"]:
             result = post("support/ask", customer, {"order_id": o["id"], "question": q})
+            assert result["as_of"] and "get_order" in result["selected_tools"]
+            assert result["snapshot"] == update and update["status"] in result["answer"]
+            if q == "Why is it late?":
+                assert {"get_delay", "get_timeline"} <= set(result["selected_tools"])
+                assert result["timeline"] and result["reason"] == "UNKNOWN"
             print(result["mode"], result["selected_tools"], result["answer"])
         move(r, "PICKED_UP")
         post(path(r) + "/location", r, {**point, "lat": 11.204})

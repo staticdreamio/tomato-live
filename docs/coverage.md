@@ -1,4 +1,41 @@
-# Release verification | 21 December 2026
+# Release verification | 22 December 2026
+
+[Live app](https://tomato-live-studio.onrender.com/) · [Backend change](https://github.com/staticdreamio/tomato-live/commit/9f2ebb64f798e226ff1702daac67f1d05ff23c42) · [Continuous integration](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) · [Rollback](release-checks.md) · [Walkthrough](walkthrough.md)
+
+This pass started at 93762fc. Local evidence used Python 3.13.2, PostgreSQL 17.6 and disposable databases on loopback. The Studio profile runs one worker and process-local limits. The default runs two workers and SQL limits. The hosted checks use synthetic orders only.
+
+|Phase and priority|Change and reproduction|Evidence and limits|
+|---|---|---|
+|0 · P0 baseline|Run the four focused cases below on the original backend.|Two held order locks delayed an unrelated expiry past the three-second test bound. Other regressions exposed HTTP 500 on a missing position, different timestamp formats and HTTP 200 for a mismatched role in a privately signed test token.|
+|1 · P0 M3, M4, G1|worker.CLAIM locks the job and order in one query. Run the dispatch selection below under the Studio profile.|10 passed in 43.62 s, including 20 rounds of accept and cancel races. The third order was reassigned before the held orders were released. All three expired once and regained one pending reservation each. A busy order can still wait for its own lock.|
+|2 · P0 M1, M2, M6|api.owns_order and snapshot_from_row require the correct role and identity. verify_live.check_evaluator tests the ordinary actor request. Run test_demo and test_order_reads_and_cancellation_require_matching_role.|All four tokens worked and replayed creation returned the same order. The unpaid test order was cancelled without entering dispatch. The isolated paid flow still verifies the signature, replay rejection and all 14 operations. The organizer's private scoring harness is unavailable.|
+|3 · P0 M5, M7|api.ping, track and snapshot_from_row. Run test_tracking_snapshot_parity and test_missing_position_recovers_on_ping.|REST, tracking and support matched. After removal of the synthetic position the ETA disappeared, the route retained its stop and support reported STALE_LOCATION. A new ping restored the ETA. The free classifier remains local.|
+|4 · P1 workload|[Measurement](evidence/studio-2026-12-22.json) and [synthetic trace](evidence/studio-2026-12-22.trace.json). Replay with the command below.|300 winners, 300 deliveries, two slots maximum, zero expired accepts, unresolved orders or leftover reservations. One private run cannot establish public capacity.|
+|5 · P0 browser and bonuses|ci/browser.py in Chrome on the single-worker profile.|Manual checkout, automatic continuation, reload, timeout and historical delay evidence passed. Four paid orders were delivered, with one expiry. The 4.01 km search succeeded. The two stops showed 172 s and 246 s. One customer received 429 on request 21 while the other still got a reply.|
+|6 · P1 release controls|.github/workflows/integration.yml, demo.py and verify_live.py. Run test_release_checks_need_assertions.|The verifier imported under optimized Python before the guard. Both entry points now refuse disabled assertions. The single-worker checks run alongside the ordinary suite in CI. See the linked workflow for hosted outcomes.|
+
+### Reproduce the dispatch and tracking checks
+
+The final two-worker run of `python local.py -m pytest -q --tb=line` passed 87 tests in 95.73 s. History replay found zero remaining claims. A separate one-worker selection covering the release guard, default actor contract, busy order, brief position lock, missing position, matching role and timestamp parity passed seven tests in 4.49 s. Ruff lint and format checks passed.
+
+Use the [README setup](../README.md#run-against-an-isolated-database). Set `TEST_PROFILE=studio` in the environment for the single-worker checks and workload. Unset it for the full two-worker suite.
+
+~~~sh
+python local.py -m pytest -q -k "snapshot_parity or missing_position or matching_role or locked_orders"
+python local.py -m pytest -q -k "locked_orders or brief_nearest or exhausted or cancelled_exhaustion or killed_claim or rollback_and_recovery or locked_nearest or twenty_contentions or cross_radius or position_lock_expiry"
+python local.py simulate.py eval --seed 42 --output eval.json
+python audit.py eval.trace.json
+python audit.py docs/evidence/studio-2026-12-22.trace.json
+~~~
+
+|One-worker trial, seed 42|Delivered|Client p95 / p99|Database p95|Elapsed|
+|---|---:|---:|---:|---:|
+|[21 December](evidence/release-workloads.json)|300/300|0.844 / 0.902 s|0.110 s|122.324 s|
+|[22 December](evidence/studio-2026-12-22.json)|300/300|0.840 / 0.896 s|0.108 s|122.513 s|
+
+Each trial scheduled 300 orders over 120 seconds with 100 moving riders and accelerated service. Client time includes polling. The database timer runs from READY to the first offer event. The new trial recorded 2,400 ping intervals with a 5.000 s median and a 2.764 s drain after the last READY acknowledgment. There was no warm-up or artificial network delay. Browser checks ran on another private cluster during the end of the trial. The small time differences do not establish a speedup.
+
+## Earlier verification | 21 December 2026
 
 [Studio](https://tomato-live-studio.onrender.com/) · [Public default branch](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio) · [Rehearsal](walkthrough.md)
 
