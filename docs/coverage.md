@@ -16,7 +16,9 @@ This pass started at 93762fc. Local evidence used Python 3.13.2, PostgreSQL 17.6
 
 ### Reproduce the dispatch and tracking checks
 
-The final two-worker run of `python local.py -m pytest -q --tb=line` passed 87 tests in 95.73 s. History replay found zero remaining claims. A separate one-worker selection covering the release guard, default actor contract, busy order, brief position lock, missing position, matching role and timestamp parity passed seven tests in 4.49 s. Ruff lint and format checks passed.
+The two-worker run of `python local.py -m pytest -q --tb=line` at 3c6c61d passed 87 tests in 95.73 s. History replay found zero remaining claims. A separate one-worker selection covering the release guard, default actor contract, busy order, brief position lock, missing position, matching role and timestamp parity passed seven tests in 4.49 s. Ruff lint and format checks passed.
+
+The follow-up `python local.py -m docs.review_probes` exposed a four-field claim comparison in the independent reader. The current export adds a fifth field for the offer ID. The new test_saved_workloads failed before the fix and passed afterward. The reader now checks IDs at offer, assignment and delivery and compares both receipt lists against the expected orders for new exports. Eight traces with 2,100 deliveries passed, including seven legacy files that predate these identifiers. The same private probe rejected 224 disallowed transitions and both corrupted histories. Worker health went from 200 to 503 on exhaustion and back to 200 after cancellation.
 
 Use the [README setup](../README.md#run-against-an-isolated-database). Set `TEST_PROFILE=studio` in the environment for the single-worker checks and workload. Unset it for the full two-worker suite.
 

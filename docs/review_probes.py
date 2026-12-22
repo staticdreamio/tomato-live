@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 
 def check_saved_workloads():
     """Check the complete healthy path independently of the built-in replay."""
+    if not __debug__:
+        raise RuntimeError("Workload verification requires assertions. Remove -O.")
     expected_path = [
         "PLACED",
         "paid",
@@ -23,7 +25,9 @@ def check_saved_workloads():
         "PICKED_UP",
         "DELIVERED",
     ]
-    for file in sorted((Path(__file__).parent / "evidence").glob("*.trace.json")):
+    files = sorted((Path(__file__).parent / "evidence").glob("*.trace.json"))
+    assert files, "Missing workload traces"
+    for file in files:
         trace = json.loads(file.read_text())
         report = json.loads(file.with_name(file.name.replace(".trace", "")).read_text())
         expected = trace["expected"]
@@ -31,6 +35,12 @@ def check_saved_workloads():
         paths = defaultdict(list)
         held = {}
         claims = []
+        # Early exports predate both receipt lists and immutable offer IDs.
+        identified = "receipts" in trace
+        offer_ids = {}
+        if identified:
+            for field in ("events", "flags"):
+                assert sorted(trace["receipts"][field]) == sorted(expected)
         for order, kind, data, _ in trace["rows"]:
             rider = expected[order]
             paths[order].append(kind)
@@ -40,12 +50,21 @@ def check_saved_workloads():
                 assert 1 <= slot <= trace["caps"][rider]
                 assert (rider, slot) not in held
                 held[rider, slot] = order
-                claims.append([order, rider, slot, "done"])
+                claim = [order, rider, slot, "done"]
+                if identified:
+                    offer_id = data["offer_id"]
+                    assert offer_id and order not in offer_ids
+                    offer_ids[order] = offer_id
+                    claim.append(offer_id)
+                claims.append(claim)
             elif kind == "assigned":
                 assert data["r"] == rider
             elif kind == "DELIVERED":
                 (pair,) = [k for k, v in held.items() if v == order]
                 del held[pair]
+            if identified and kind in ("assigned", "DELIVERED"):
+                assert data["offer_id"] == offer_ids[order]
+        assert len(set(offer_ids.values())) == len(offer_ids)
         assert not held and sorted(claims) == sorted(trace["claims"])
         assert paths == {order: expected_path for order in expected}
         assert trace["orders"] == {o: ["DELIVERED", r] for o, r in expected.items()}

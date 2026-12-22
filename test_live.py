@@ -427,6 +427,12 @@ def test_demo():
     main(local=True)
 
 
+def test_saved_workloads():
+    from docs.review_probes import check_saved_workloads
+
+    check_saved_workloads()
+
+
 def test_release_checks_need_assertions():
     import subprocess
     import sys
