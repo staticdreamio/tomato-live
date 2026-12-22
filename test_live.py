@@ -193,6 +193,79 @@ def test_tracking_support():
     assert limited.status_code == 429 and int(limited.headers["Retry-After"]) > 0
 
 
+def test_tracking_snapshot_parity():
+    p, s, c, _, (r,) = fixture(59)
+    o = ready(c, s, p)
+    try:
+        accept(r, wait(r)[0]).raise_for_status()
+        url = "orders/" + o["id"]
+        rest = http.get(url, headers=auth(c)).raise_for_status().json()
+        reply = (
+            http.post(
+                "support/ask",
+                json=dict(order_id=o["id"], question="Where is my order?"),
+                headers=auth(c),
+            )
+            .raise_for_status()
+            .json()
+        )
+        with http.stream("GET", url + "/track", headers=auth(c)) as stream:
+            stream.raise_for_status()
+            frame = next(
+                json.loads(line[6:])
+                for line in stream.iter_lines()
+                if line.startswith("data: ")
+            )
+        assert frame == rest == reply["snapshot"]
+        for stamp in (frame["changed"], frame["location"]["seen"]):
+            assert "T" in stamp
+    finally:
+        move(o, s, "CANCELLED").raise_for_status()
+
+
+def test_missing_position_recovers_on_ping():
+    p, s, c, _, (r,) = fixture(60)
+    o = ready(c, s, p)
+    accept(r, wait(r)[0]).raise_for_status()
+    move(o, r, "PICKED_UP").raise_for_status()
+    sql("delete from positions where r=%s returning r", r["id"])
+    url = "orders/" + o["id"]
+    info = http.get(url, headers=auth(c)).raise_for_status().json()
+    assert info["stale"] and info["location"] is info["eta_seconds"] is None
+    reply = (
+        http.post(
+            "support/ask",
+            json=dict(order_id=o["id"], question="Why is it late?"),
+            headers=auth(c),
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert reply["reason"] == "STALE_LOCATION" and reply["snapshot"] == info
+    stops = (
+        http.get(path(r) + "/route", headers=auth(r)).raise_for_status().json()["stops"]
+    )
+    assert len(stops) == 1 and stops[0]["eta_seconds"] is None
+    new = dict(lat=60.001, lng=12)
+    seen = ping(r, new).raise_for_status().json()["seen"]
+    info = http.get(url, headers=auth(c)).raise_for_status().json()
+    assert info["location"] == dict(**new, seen=seen)
+    assert not info["stale"] and info["eta_seconds"] > 0
+    move(o, r, "DELIVERED").raise_for_status()
+
+
+def test_order_reads_and_cancellation_require_matching_role():
+    p, s, c, _, _ = fixture(61, 0)
+    o = create(c, s, p).raise_for_status().json()
+    mismatched = dict(token=token(c["id"], "rider"))
+    url = "orders/" + o["id"]
+    assert http.get(url, headers=auth(mismatched)).status_code == 403
+    with http.stream("GET", url + "/track", headers=auth(mismatched)) as res:
+        assert res.status_code == 403
+    assert move(o, mismatched, "CANCELLED").status_code == 403
+    assert move(o, c, "CANCELLED").status_code == 200
+
+
 def test_parallel_capacity_and_batch():
     p, s, c, b, rs = fixture(10)
     r = rs[0]
@@ -211,6 +284,38 @@ def test_parallel_capacity_and_batch():
     for o in orders:
         move(o, s, "CANCELLED").raise_for_status()
     assert not offers(r)
+
+
+def test_locked_orders_do_not_block_other_expiries():
+    p, s, c, _, (a, b) = fixture(58, 2, 3)
+    ping(b, dict(lat=58.01, lng=12)).raise_for_status()
+    orders = [ready(c, s, p) for _ in range(3)]
+    ids = [o["id"] for o in orders]
+    try:
+        assert {f["order_id"] for f in wait(a, n=3)} == set(ids)
+        with psycopg.connect(os.environ["DATABASE_URL"]) as holder:
+            holder.execute(
+                "select id from orders where id=any(%s) for update", (ids[:2],)
+            )
+            with psycopg.connect(os.environ["DATABASE_URL"]) as control:
+                control.execute(
+                    "update offers set deadline=clock_timestamp()-interval '1 second' where o=any(%s) and state='pending'",
+                    (ids,),
+                )
+                control.execute(
+                    """update jobs set due=clock_timestamp()-case when o=%s then
+                    interval '1 second' else interval '5 seconds' end where o=any(%s)""",
+                    (ids[2], ids),
+                )
+            assert wait(b, seconds=3)[0]["order_id"] == ids[2]
+        assert {f["order_id"] for f in wait(b, n=3)} == set(ids)
+        assert sql(
+            "select state,count(*) from offers where o=any(%s) group by state order by state",
+            ids,
+        ) == [("expired", 3), ("pending", 3)]
+    finally:
+        for o in orders:
+            move(o, s, "CANCELLED").raise_for_status()
 
 
 def test_expiry():
@@ -285,6 +390,17 @@ def test_capacity_constraint():
         sql("insert into slots values(%s,2) returning n", rs[0]["id"])
 
 
+def claim_ready_job(d, order_id):
+    from worker import CLAIM
+
+    # Prioritize this uncommitted job over any earlier test's deferred retry.
+    d.execute("update orders set status='READY' where id=%s", (order_id,))
+    d.execute("insert into jobs(o,due) values(%s,'epoch')", (order_id,))
+    job = d.execute(CLAIM).fetchone()
+    assert job["o"] == order_id
+    return job
+
+
 def test_rollback_and_recovery():
     # A disconnected worker's uncommitted claim must not survive.
     from worker import dispatch
@@ -295,10 +411,7 @@ def test_rollback_and_recovery():
     http.post("payments/webhook", **signed(o)).raise_for_status()
     move(o, s, "ACCEPTED").raise_for_status()
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as d:
-        d.execute("update orders set status='READY' where id=%s", (o["id"],))
-        job = d.execute(
-            "insert into jobs(o) values(%s) returning *", (o["id"],)
-        ).fetchone()
+        job = claim_ready_job(d, o["id"])
         dispatch(d, job)
         assert d.execute("select id from offers where o=%s", (o["id"],)).fetchone()
         d.rollback()
@@ -646,10 +759,10 @@ def test_killed_claim():
 import os,sys,psycopg
 from psycopg.rows import dict_row
 from worker import dispatch
+from test_live import claim_ready_job
 d=psycopg.connect(os.environ["DATABASE_URL"],row_factory=dict_row)
 o=sys.argv[1]
-d.execute("update orders set status='READY' where id=%s",(o,))
-job=d.execute("insert into jobs(o) values(%s) returning *",(o,)).fetchone()
+job=claim_ready_job(d,o)
 dispatch(d,job)
 assert d.execute("select from offers where o=%s",(o,)).fetchone() is not None
 os._exit(37)
@@ -1074,10 +1187,7 @@ def test_brief_nearest_update(monkeypatch):
         psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as d,
     ):
         writer.execute("update positions set lat=56.001 where r=%s", (a["id"],))
-        d.execute("update orders set status='READY' where id=%s", (o["id"],))
-        job = d.execute(
-            "insert into jobs(o) values(%s) returning *", (o["id"],)
-        ).fetchone()
+        job = claim_ready_job(d, o["id"])
         delays = []
 
         def finish(seconds):

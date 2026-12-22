@@ -8,12 +8,12 @@ BASE = float(os.getenv("RADIUS_M", "3000"))
 MAX = float(os.getenv("MAX_RADIUS_M", "6000"))
 
 
-# Obsolete exhausted jobs must still reach dispatch for cleanup. Lock jobs
-# before orders, including when cancellation races with a failing attempt.
-CLAIM = """select * from jobs j where due<=clock_timestamp() and
- (failures<5 or not exists(select from orders o where o.id=j.o
-   and o.status='READY' and o.rider is null))
- order by due,o limit 1 for update of j skip locked"""
+# Skip an in-flight acceptance or cancellation even if its job is free.
+# Obsolete exhausted jobs still reach dispatch for cleanup.
+CLAIM = """select j.*,ord.status,ord.rider,ord.s from jobs j join orders ord on ord.id=j.o
+ where due<=clock_timestamp() and
+ (failures<5 or ord.status is distinct from 'READY' or ord.rider is not null)
+ order by due,j.o limit 1 for update of j,ord skip locked"""
 
 
 # Hints shorten backoff only. The usual locked search decides every offer.
@@ -42,7 +42,7 @@ returning o"""
 
 
 def dispatch(d, j):
-    # The job lock predates both savepoints. If a ping owns the best
+    # The job and order locks predate both savepoints. If a ping owns the best
     # position, roll back the whole attempt (including any expiry), then
     # re-evaluate eligibility from scratch. A held row cannot stall the city.
     try:
@@ -56,8 +56,7 @@ def dispatch(d, j):
 
 def _attempt(d, j, skip_busy):
     o = j["o"]
-    order = one(d, "select * from orders where id=%s for update", o)
-    if order["status"] != "READY" or order["rider"]:
+    if j["status"] != "READY" or j["rider"]:
         if j["failures"] >= 5:
             event(d, o, "obsolete_job", failures=j["failures"])
         d.execute("delete from jobs where o=%s", (o,))
@@ -74,7 +73,7 @@ def _attempt(d, j, skip_busy):
     shop = one(
         d,
         "select ll_to_earth(lat,lng)::cube as point,lat,lng,dispatch_group from actors where id=%s",
-        order["s"],
+        j["s"],
     )
     center = shop["point"]
     pressure = one(

@@ -233,6 +233,10 @@ def rider(a, id):
     allow(a["role"] == "rider" and a["sub"] == id)
 
 
+def owns_order(a, o):
+    return a["role"] == "customer" and a["sub"] == o["c"]
+
+
 WEB = Path(__file__).resolve().parent / "web"
 app.mount("/static", StaticFiles(directory=WEB), name="static")
 
@@ -604,7 +608,7 @@ def status(id: str, x: Transition, a: User):
         shop = a["sub"] == o["s"] and a["role"] == "restaurant"
         if to == "CANCELLED":
             allow(
-                shop or a["role"] == "admin" or (a["sub"] == o["c"] and old == "PLACED")
+                shop or a["role"] == "admin" or (owns_order(a, o) and old == "PLACED")
             )
             check(old in ("PLACED", "ACCEPTED", "READY"))
         else:
@@ -652,15 +656,22 @@ def status(id: str, x: Transition, a: User):
 def ping(id: str, x: Point, a: User):
     rider(a, id)
     with pool.connection() as d:
-        updated = d.execute(
-            "update positions set lat=%s,lng=%s,seen=clock_timestamp() where r=%s returning seen",
-            (x.lat, x.lng, id),
+        updated = one(
+            d,
+            """insert into positions(r,lat,lng)
+               select id,%s,%s from actors where id=%s and role='rider'
+               on conflict(r) do update set lat=excluded.lat,lng=excluded.lng,seen=clock_timestamp()
+               returning seen""",
+            x.lat,
+            x.lng,
+            id,
         )
+        check(updated, 404, "Rider missing")
         d.execute(
             "select pg_notify('tomato_tracking',id) from orders where rider=%s and status in ('READY','PICKED_UP')",
             (id,),
         )
-        return {"ok": True, "seen": updated.fetchone()["seen"]}
+        return {"ok": True, "seen": updated["seen"]}
 
 
 @app.get("/api/riders/{id}/offers", response_model=out.Offers)
@@ -695,7 +706,7 @@ def accept(id: str, offerId: str, a: User):
         check(
             one(
                 d,
-                "select r from positions where r=%s and seen>clock_timestamp()-interval '60 seconds'",
+                "select r from positions where r=%s and lat is not null and lng is not null and seen>clock_timestamp()-interval '60 seconds'",
                 id,
             ),
             409,
@@ -745,8 +756,15 @@ def read_snapshot(d, id, a, owner=False):
 def snapshot_from_row(o, a, owner=False):
     check(o, 404, "No such order")
     allow(
-        a["sub"] == o["c"]
-        or (not owner and (a["sub"] in (o["s"], o["rider"]) or a["role"] == "admin"))
+        owns_order(a, o)
+        or (
+            not owner
+            and (
+                (a["role"] == "restaurant" and a["sub"] == o["s"])
+                or (a["role"] == "rider" and a["sub"] == o["rider"])
+                or a["role"] == "admin"
+            )
+        )
     )
     id = o["id"]
     info = basic(o)
@@ -756,6 +774,9 @@ def snapshot_from_row(o, a, owner=False):
         info["eta_seconds"] = 0
     if o["rider"] and o["status"] in ("READY", "PICKED_UP"):
         p = {k: o[k] for k in ("lat", "lng", "seen")}
+        if None in p.values():
+            info["stale"] = True
+            return info
         info["stale"] = o["stale"]
         info["location"] = p
         dest = o["payload"]["dropoff"]
@@ -839,7 +860,9 @@ def track(id: str, a: User):
         current = first
         heartbeat = time.monotonic() + 10
         while a["exp"] > time.time():
-            data = json.dumps(current, default=str)
+            data = out.Snapshot.model_validate(current).model_dump_json(
+                exclude_unset=True
+            )
             if prev != data:
                 yield f"id: {hashlib.sha256(data.encode()).hexdigest()[:20]}\nevent: snapshot\ndata: {data}\n\n"
                 prev = data
