@@ -45,6 +45,7 @@ Allow one real 30-second deadline. The transcript names A and B, checks the repl
 |Check|Command|
 |---|---|
 |Contract and cross-radius expiry|python local.py -m pytest -qs -k "demo or cross_radius"|
+|[Returning riders under load](docs/coverage.md#dispatch-under-load--23-december-2026)|python local.py -m pytest -qs test_dispatch.py|
 |Full suite|python local.py -m pytest -q|
 |Batching and surge controls|python local.py -m pytest -q -k "route_boundaries or surge_and_stale"|
 |Shared rate limits, disabled evaluation and cross-process tracking|python local.py multiprocess_check.py|

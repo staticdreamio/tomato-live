@@ -6,6 +6,7 @@ from db import pool, one, event, uid
 
 BASE = float(os.getenv("RADIUS_M", "3000"))
 MAX = float(os.getenv("MAX_RADIUS_M", "6000"))
+BUSY_WAKE_INTERVAL = 0.25
 
 
 # Skip an in-flight acceptance or cancellation even if its job is free.
@@ -19,6 +20,7 @@ CLAIM = """select j.*,ord.status,ord.rider,ord.s from jobs j join orders ord on 
 # Hints shorten backoff only. The usual locked search decides every offer.
 # Bound the work and skip jobs held by another worker. Lost or stale hints
 # are harmless because every sleeping job still has a retry deadline.
+# Use the same cutoff for selection and update to preserve overdue priority.
 WAKE = """
 with changes as (
  delete from supply_changes where r in (
@@ -32,12 +34,13 @@ with changes as (
      select from offers f where f.r=x.r and f.n=x.n and state in ('pending','active')))
 ), wake as (
  select j.o from jobs j join orders ord on ord.id=j.o join actors s on s.id=ord.s
- where j.sleeping and j.failures<5 and ord.status='READY' and ord.rider is null
+ where j.sleeping and j.due>statement_timestamp() and j.failures<5
+ and ord.status='READY' and ord.rider is null
  and exists (select from available a where a.dispatch_group=s.dispatch_group
     and earth_distance(a.point,ll_to_earth(s.lat,s.lng))<=%s)
  order by ord.changed,j.o limit 16 for update of j skip locked
 )
-update jobs set due=clock_timestamp(),sleeping=false where o in (select o from wake)
+update jobs set due=statement_timestamp(),sleeping=false where o in (select o from wake)
 returning o"""
 
 
@@ -179,7 +182,7 @@ def _attempt(d, j, skip_busy):
         event(d, o, "no_candidate")
 
 
-def tick():
+def tick(wake_due=False):
     with pool.connection() as d:
         j = one(
             d,
@@ -195,7 +198,12 @@ def tick():
                 "update jobs set failures=failures+1,due=now()+interval '1 second' where o=%s",
                 (j["o"],),
             )
-        return True
+    # A nonempty queue can otherwise defer a returning rider until the full
+    # retry timer. Commit the claim first, so WAKE holds no dispatch locks.
+    if wake_due:
+        with pool.connection() as d:
+            one(d, WAKE, MAX)
+    return True
 
 
 def run():
@@ -203,6 +211,7 @@ def run():
     last = 0
     busy_until = 0
     idle = 0.05
+    next_wake = time.monotonic() + BUSY_WAKE_INTERVAL
     while True:
         if time.monotonic() - last > 2:
             with pool.connection() as d:
@@ -210,7 +219,11 @@ def run():
                     "insert into heartbeat values('worker',now()) on conflict(id) do update set seen=now()"
                 )
             last = time.monotonic()
-        if tick():
+        wake_due = time.monotonic() >= next_wake
+        worked = tick(wake_due)
+        if wake_due or not worked:
+            next_wake = time.monotonic() + BUSY_WAKE_INTERVAL
+        if worked:
             idle = 0.05
             busy_until = time.monotonic() + 3
         else:

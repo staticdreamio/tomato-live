@@ -1,0 +1,467 @@
+{
+  "date_ist": "2026-12-23",
+  "environment": "Windows, Python 3.13.2, PostgreSQL 17.6, isolated loopback",
+  "baseline": "a127ab992e24c0b8db9fdac6b67ce4381619d132",
+  "worker_blobs": {
+    "before": "a2943cba66dbdfa6885db5916273a296c11a7000",
+    "after": "541f16c848e8044e9281d4eaddf77b14d917a489"
+  },
+  "regression_blob": "bcf87b6c11ad32ebbef61d0ac2e2bee24528b3fd",
+  "timing": "Seconds from a database timestamp just before the returning rider ping. Each sample lists signal insertion, deletion, and pending offer creation. Expiry lag starts at a separate shortened deadline. Oldest due is the largest sampled age among watched jobs.",
+  "recovery": [
+    {
+      "worker": "before",
+      "workers": 1,
+      "overdue_due_preserved": false,
+      "runs": [
+        {
+          "busy": false,
+          "samples": {
+            "return": [
+              0.006788,
+              0.053425,
+              0.06731
+            ],
+            "release": [
+              0.016893,
+              0.054934,
+              0.082139
+            ]
+          },
+          "expiry_lag": 0.067637,
+          "oldest_due": 0.0669
+        },
+        {
+          "busy": true,
+          "samples": {
+            "return": [
+              0.004889,
+              5.063885,
+              5.091311
+            ],
+            "release": [
+              0.01312,
+              5.063907,
+              5.076001
+            ]
+          },
+          "expiry_lag": 0.546768,
+          "oldest_due": 0.5537
+        }
+      ]
+    },
+    {
+      "worker": "before",
+      "workers": 2,
+      "overdue_due_preserved": false,
+      "runs": [
+        {
+          "busy": false,
+          "samples": {
+            "return": [
+              0.007068,
+              0.019292,
+              0.03404
+            ],
+            "release": [
+              0.015751,
+              0.02128,
+              0.072314
+            ]
+          },
+          "expiry_lag": 0.037544,
+          "oldest_due": 0.048
+        },
+        {
+          "busy": true,
+          "samples": {
+            "return": [
+              0.005462,
+              4.726653,
+              4.738505
+            ],
+            "release": [
+              0.013583,
+              4.726678,
+              4.738672
+            ]
+          },
+          "expiry_lag": 0.212391,
+          "oldest_due": 0.2832
+        }
+      ]
+    },
+    {
+      "worker": "after",
+      "workers": 1,
+      "overdue_due_preserved": true,
+      "runs": [
+        {
+          "busy": false,
+          "samples": {
+            "return": [
+              0.004606,
+              0.019814,
+              0.046196
+            ],
+            "release": [
+              0.011074,
+              0.020834,
+              0.032882
+            ]
+          },
+          "expiry_lag": 0.107626,
+          "oldest_due": 0.1083
+        },
+        {
+          "busy": true,
+          "samples": {
+            "return": [
+              0.00439,
+              0.121001,
+              0.666271
+            ],
+            "release": [
+              0.011401,
+              0.121035,
+              0.682318
+            ]
+          },
+          "expiry_lag": 0.566043,
+          "oldest_due": 0.5808
+        }
+      ]
+    },
+    {
+      "worker": "after",
+      "workers": 2,
+      "overdue_due_preserved": true,
+      "runs": [
+        {
+          "busy": false,
+          "samples": {
+            "return": [
+              0.005797,
+              0.014837,
+              0.028603
+            ],
+            "release": [
+              0.013711,
+              0.036434,
+              0.049428
+            ]
+          },
+          "expiry_lag": 0.027641,
+          "oldest_due": 0.03
+        },
+        {
+          "busy": true,
+          "samples": {
+            "return": [
+              0.006525,
+              0.028426,
+              0.243766
+            ],
+            "release": [
+              0.016469,
+              0.030297,
+              0.258221
+            ]
+          },
+          "expiry_lag": 0.232479,
+          "oldest_due": 0.3007
+        }
+      ]
+    }
+  ],
+  "workloads": [
+    {
+      "worker": "before",
+      "repeat": false,
+      "workers": 1,
+      "run_date_ist": "2026-12-22",
+      "preset": "default",
+      "seed": 42,
+      "created": 200,
+      "delivered": 200,
+      "winners": 200,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 39.809,
+      "drain_s": 2.317,
+      "client_p95_p99_s": [
+        0.829988,
+        0.883939
+      ],
+      "db_p95_p99_s": [
+        0.107862,
+        0.118528
+      ],
+      "poll_p95_s": 0.84599,
+      "client_queue_p95_s": 7e-06,
+      "client_target_met": true
+    },
+    {
+      "worker": "before",
+      "repeat": false,
+      "workers": 1,
+      "run_date_ist": "2026-12-22",
+      "preset": "eval",
+      "seed": 42,
+      "created": 300,
+      "delivered": 300,
+      "winners": 300,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 119.602,
+      "drain_s": 2.32,
+      "client_p95_p99_s": [
+        0.86001,
+        0.926683
+      ],
+      "db_p95_p99_s": [
+        0.109308,
+        0.116391
+      ],
+      "poll_p95_s": 0.861363,
+      "client_queue_p95_s": 1e-05,
+      "client_target_met": true
+    },
+    {
+      "worker": "before",
+      "repeat": false,
+      "workers": 2,
+      "run_date_ist": "2026-12-23",
+      "preset": "default",
+      "seed": 42,
+      "created": 200,
+      "delivered": 200,
+      "winners": 200,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 39.822,
+      "drain_s": 2.897,
+      "client_p95_p99_s": [
+        2.693035,
+        2.955843
+      ],
+      "db_p95_p99_s": [
+        0.100037,
+        0.121075
+      ],
+      "poll_p95_s": 2.146738,
+      "client_queue_p95_s": 1.106473,
+      "client_target_met": false
+    },
+    {
+      "worker": "before",
+      "repeat": false,
+      "workers": 2,
+      "run_date_ist": "2026-12-23",
+      "preset": "eval",
+      "seed": 42,
+      "created": 300,
+      "delivered": 300,
+      "winners": 300,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 119.62,
+      "drain_s": 4.052,
+      "client_p95_p99_s": [
+        2.499325,
+        2.892787
+      ],
+      "db_p95_p99_s": [
+        0.107559,
+        0.135909
+      ],
+      "poll_p95_s": 2.209831,
+      "client_queue_p95_s": 1.101808,
+      "client_target_met": true
+    },
+    {
+      "worker": "after",
+      "repeat": false,
+      "workers": 2,
+      "run_date_ist": "2026-12-23",
+      "preset": "default",
+      "seed": 42,
+      "created": 200,
+      "delivered": 200,
+      "winners": 200,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 39.802,
+      "drain_s": 2.178,
+      "client_p95_p99_s": [
+        0.85058,
+        0.871573
+      ],
+      "db_p95_p99_s": [
+        0.098996,
+        0.110402
+      ],
+      "poll_p95_s": 0.855831,
+      "client_queue_p95_s": 8e-06,
+      "client_target_met": true
+    },
+    {
+      "worker": "after",
+      "repeat": false,
+      "workers": 2,
+      "run_date_ist": "2026-12-23",
+      "preset": "eval",
+      "seed": 42,
+      "created": 300,
+      "delivered": 300,
+      "winners": 300,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 119.607,
+      "drain_s": 2.269,
+      "client_p95_p99_s": [
+        0.827434,
+        0.883285
+      ],
+      "db_p95_p99_s": [
+        0.099313,
+        0.106525
+      ],
+      "poll_p95_s": 0.862853,
+      "client_queue_p95_s": 9e-06,
+      "client_target_met": true
+    },
+    {
+      "worker": "after",
+      "repeat": false,
+      "workers": 1,
+      "run_date_ist": "2026-12-23",
+      "preset": "default",
+      "seed": 42,
+      "created": 200,
+      "delivered": 200,
+      "winners": 200,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 39.801,
+      "drain_s": 2.372,
+      "client_p95_p99_s": [
+        0.800987,
+        0.846759
+      ],
+      "db_p95_p99_s": [
+        0.108348,
+        0.115296
+      ],
+      "poll_p95_s": 0.851421,
+      "client_queue_p95_s": 9e-06,
+      "client_target_met": true
+    },
+    {
+      "worker": "after",
+      "repeat": false,
+      "workers": 1,
+      "run_date_ist": "2026-12-23",
+      "preset": "eval",
+      "seed": 42,
+      "created": 300,
+      "delivered": 300,
+      "winners": 300,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 119.609,
+      "drain_s": 2.303,
+      "client_p95_p99_s": [
+        0.871909,
+        0.917627
+      ],
+      "db_p95_p99_s": [
+        0.111935,
+        0.120866
+      ],
+      "poll_p95_s": 0.852209,
+      "client_queue_p95_s": 9e-06,
+      "client_target_met": true
+    },
+    {
+      "worker": "before",
+      "repeat": true,
+      "workers": 2,
+      "run_date_ist": "2026-12-23",
+      "preset": "default",
+      "seed": 42,
+      "created": 200,
+      "delivered": 200,
+      "winners": 200,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 39.824,
+      "drain_s": 7.502,
+      "client_p95_p99_s": [
+        4.590849,
+        5.058611
+      ],
+      "db_p95_p99_s": [
+        0.101244,
+        0.198602
+      ],
+      "poll_p95_s": 3.129325,
+      "client_queue_p95_s": 2.09418,
+      "client_target_met": false
+    },
+    {
+      "worker": "after",
+      "repeat": true,
+      "workers": 2,
+      "run_date_ist": "2026-12-23",
+      "preset": "default",
+      "seed": 42,
+      "created": 200,
+      "delivered": 200,
+      "winners": 200,
+      "peak": 2,
+      "expired_accepts": 0,
+      "remaining": 0,
+      "unresolved": 0,
+      "create_span_s": 39.812,
+      "drain_s": 5.08,
+      "client_p95_p99_s": [
+        2.898714,
+        3.40431
+      ],
+      "db_p95_p99_s": [
+        0.10614,
+        0.264151
+      ],
+      "poll_p95_s": 2.298131,
+      "client_queue_p95_s": 1.230374,
+      "client_target_met": false
+    }
+  ],
+  "wake_plan": {
+    "positions": 100,
+    "jobs": 300,
+    "signals_left": 84,
+    "advanced": 16,
+    "unchanged_overdue": 20,
+    "execution_ms": 2.357
+  }
+}

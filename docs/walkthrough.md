@@ -34,6 +34,8 @@ Use the same sequence. At minute 3 pause for a one-minute question about retryin
 
 ## Debugging story
 
+**A rider returns while other orders keep arriving.** The worker used to read availability signals only when it ran out of due jobs. In the [private dispatch test](coverage.md#dispatch-under-load--23-december-2026), a returning rider waited 5.09 seconds for an offer with one worker. The worker now checks a timer between jobs and processes a small batch after committing the current job. The same case took 0.66 seconds. The trade-off is an extra transaction during sustained demand. A signal can bring a future retry forward. Only the usual locked search can reserve a slot.
+
 Run python local.py -m pytest -qs -k cross_radius. In the [failing trace](evidence/red.txt), rider A at 1 km timed out at 30.17 s. The free-slot query counted A again. The wave excluded A and the 3 km search missed B at 4 km. The worker reset the wave and picked A at 32.27 s. Supply now excludes attempted riders and the worker exhausts a bounded 6 km search before starting another wave. That costs a possible second lookup. The [passing trace](evidence/green.txt) shows B at 30.49 s in wave zero. The test also checks A’s 409, B’s safe retry and final release.
 
 ## Questions to practice
@@ -41,7 +43,7 @@ Run python local.py -m pytest -qs -k cross_radius. In the [failing trace](eviden
 |Question|Short answer|Follow-up to defend|
 |---|---|---|
 |Why does READY survive a crash?|The status and durable job commit together.|api.status inserts the job before the order update. test_killed_claim demonstrates rollback before commit.|
-|Which constraint prevents duplicate slot ownership?|exclusive_slot in 001.sql.|Pending and active share (r,n). exclusive_order protects each meal. The foreign key references bounded slots.|
+|How can two workers avoid double assignment and overbooking?|Draw the order lock, a pending reservation and the conditional acceptance.|In 001.sql, exclusive_order allows one pending or active offer per order. exclusive_slot does the same per numbered rider slot. The foreign key requires that slot to exist. unique_winner covers active and completed offers for the same order. A retry of the winning acceptance uses the existing reservation.|
 |What if acceptance starts at 29.9 s?|The locked update must still beat the deadline.|api.accept locks the position and offer before checking freshness and database wall time. Equality loses.|
 |Can a busy order block the whole queue?|The worker skips a locked order as well as a locked job.|In test_locked_orders_do_not_block_other_expiries, the first two orders stay locked while a third gets another rider. Both skipped jobs remain due. This favors progress over strict queue order.|
 |What if the position record disappears after pickup?|Keep the assignment and suppress the ETA.|The route retains the stop, support explains stale tracking and the next rider ping restores the position. test_missing_position_recovers_on_ping exercises this on a private database.|

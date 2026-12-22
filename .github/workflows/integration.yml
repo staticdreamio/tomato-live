@@ -31,7 +31,9 @@ jobs:
           TEST_PROFILE: studio
         run: >-
           python local.py -m pytest -q -k
-          "locked_orders or brief_nearest or snapshot_parity or missing_position or matching_role or test_demo"
+          "locked_orders or brief_nearest or snapshot_parity or missing_position or matching_role or test_demo or supply_wakeup"
+      - name: Inspect dispatch plans and check the availability batch limits
+        run: python local.py plans.py
       - run: python local.py recovery
       - run: python local.py multiprocess_check.py
       - name: Verify 200 deliveries and replay reservations

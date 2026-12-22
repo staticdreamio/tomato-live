@@ -1,3 +1,68 @@
+# Dispatch under load | 23 December 2026
+
+[Timing and workload data](evidence/dispatch-2026-12-23.json) · [Worker](../worker.py) · [Regression tests](../test_dispatch.py) · [Integration runs](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) · [Walkthrough](walkthrough.md)
+
+The tests used Python 3.13.2 and PostgreSQL 17.6 on Windows with a fresh loopback database per run. Studio uses one worker and local rate limits. The default profile uses two workers and SQL rate limits. The measurements below cover the local candidate. The [public app](https://tomato-live-studio.onrender.com/) stayed on a127ab9 during these checks.
+
+|Phase and priority|Check|Result|
+|---|---|---|
+|0 · P0 baseline|Run the same test_dispatch.py against an archive of a127ab9 in each profile.|Idle passed. Busy recovery missed four seconds. Processing a signal also changed an already overdue job’s due time. Two failures and one pass per profile.|
+|1 · P0 dispatch and positions|worker.run checks for availability between jobs. worker.WAKE advances future retries only. Run test_supply_wakeup and test_supply_wakeup_preserves_queue_age.|Three passed per profile. Both newly available riders received the correct offers. The unrelated order remained asleep and the overdue job kept its priority.|
+|2 · P0 contention and recovery|Run the focused Studio selection below, then the full suite with two workers.|14 selected tests passed in 52.55 s and 91 tests passed in 111.65 s. Both included test_twenty_contentions. Each audit ended with zero reservations.|
+|3 · P1 history and lifecycle|Run docs.review_probes. Review the output as well as the exit status.|Eight stored traces covered 2,100 deliveries. The probe rejected 224 disallowed transitions and two damaged histories. Worker health returned 200, 503 and 200 before exhaustion, during exhaustion and after cancellation.|
+|4 · P1 workload|Run both seed 42 presets in each profile. Replay exported histories with audit.py.|See the comparison below. The private simulator uses accelerated service and synthetic payments.|
+|5 · P1 batch limits|Run plans.py on 100 riders and 300 waiting jobs, including 20 overdue. CI runs this check and both worker profiles.|The query took 2.357 ms in one EXPLAIN ANALYZE run. One batch consumed 16 of 100 signals and advanced 16 retries. All 20 overdue jobs retained their timestamps. The write runs inside a rolled-back fixture.|
+
+## Returning riders and released slots
+
+Each run placed three isolated orders at the 30-second retry cap. One rider moved back into range, a second released their only slot through cancellation, and the third group had no riders. All groups shared coordinates. In the busy case the test kept rescheduling eight unrelated jobs for 4.5 seconds. A held position forced the real contention retry and each completed miss went back behind older due work. A separate pending offer received a shortened 400 ms deadline to measure expiry lag. The normal deadline remains 30 seconds.
+
+|Workers|Queue|Return to offer, before → after|Release to offer, before → after|Expiry to reoffer, before → after|Oldest due sample, before → after|
+|---:|---|---:|---:|---:|---:|
+|1|Idle|0.061 → 0.042|0.065 → 0.022|0.068 → 0.108|0.067 → 0.108|
+|1|Busy|5.086 → 0.662|5.063 → 0.671|0.547 → 0.566|0.554 → 0.581|
+|2|Idle|0.027 → 0.023|0.057 → 0.036|0.038 → 0.028|0.048 → 0.030|
+|2|Busy|4.733 → 0.237|4.725 → 0.242|0.212 → 0.232|0.283 → 0.301|
+
+All times are seconds. Each cell compares one run per version. Temporary test triggers timestamp the supply signal and its consumption. Return and release timings start at signal insertion and end at offer creation, followed by a check through the rider API. The last column samples the oldest due timestamp among the watched jobs. Under pressure the unrelated expiry took about 20 ms longer in each comparison. Both recoveries and reoffers stayed inside the internal four-second target after the change. A larger backlog can still delay offers.
+
+## Private workloads
+
+Seed 42, 100 moving riders, two slots per rider, independent five-second target pings, no added network latency. The 200-order preset schedules over 40 seconds. The 300-order preset schedules over 120 seconds. Client time starts before the READY request and includes client queuing and polling. Database time runs from the READY event to the first offer event. Span covers order creation requests. Drain runs from the last READY acknowledgment until completion. All times are seconds.
+
+|Worker count|Version|Delivered|Client p95 / p99|Database p95 / p99|Span|Drain|
+|---:|---|---:|---:|---:|---:|---:|
+|1|Baseline|200/200|0.830 / 0.884|0.108 / 0.119|39.809|2.317|
+|1|Candidate|200/200|0.801 / 0.847|0.108 / 0.115|39.801|2.372|
+|1|Baseline|300/300|0.860 / 0.927|0.109 / 0.116|119.602|2.320|
+|1|Candidate|300/300|0.872 / 0.918|0.112 / 0.121|119.609|2.303|
+|2|Baseline|200/200|2.693 / 2.956|0.100 / 0.121|39.822|2.897|
+|2|Baseline repeat|200/200|4.591 / 5.059|0.101 / 0.199|39.824|7.502|
+|2|Candidate|200/200|0.851 / 0.872|0.099 / 0.110|39.802|2.178|
+|2|Candidate repeat|200/200|2.899 / 3.404|0.106 / 0.264|39.812|5.080|
+|2|Baseline|300/300|2.499 / 2.893|0.108 / 0.136|119.620|4.052|
+|2|Candidate|300/300|0.827 / 0.883|0.099 / 0.107|119.607|2.269|
+
+One-worker baselines are the last matching seed 42 runs from 22 December at a127ab9. Two-worker baselines and all candidate runs took place on 23 December. Each row represents a single run. The first two-worker 200-order baseline missed the internal client p95 target of 2.5 seconds. The repeat also missed the four-second p99 target. In that repeat the p95 client queue wait was 2.094 seconds, the polling interval was 3.129 seconds and database dispatch took 0.101 seconds at p95. These timings measure different parts of the request and cannot be added. Separate local tests overlapped part of the original 300-order baseline. Differences in client queuing and polling make these runs unsuitable for claiming a general throughput improvement.
+
+The first four candidate runs met the internal p95 and p99 targets of 2.5 and 4 seconds. The candidate repeat missed p95 at 2.899 seconds. Its p99 was 3.404 seconds. At p95 the client queue wait was 1.230 seconds, polling interval was 2.298 seconds and database dispatch took 0.106 seconds. Across all 1,200 candidate orders, replay matched every winner to the expected delivery, with at most two slots per rider, zero overlapping reservations, expired accepts, unresolved orders or residual claims. The healthy runs did not exercise expiry. Use the targeted regression above for that case. The [data file](evidence/dispatch-2026-12-23.json) records Git blob IDs for the tested worker and regression because the candidate ran before commit.
+
+## Reproduction
+
+Start with the [local setup](../README.md#run-against-an-isolated-database). Run these commands sequentially. Set `TEST_PROFILE=studio` in the launcher environment for the one-worker checks and unset it for the default profile. Keep the two sets of output files separate. To reproduce the failing case, copy only `test_dispatch.py` into a clean archive of a127ab9 and use the first command there.
+
+~~~sh
+python local.py -m pytest -qs test_dispatch.py
+python local.py -m pytest -q --tb=line -k "supply_wakeup or backoff_ceiling or locked_orders or brief_nearest or exhausted or cancelled_exhaustion or killed_claim or rollback_and_recovery or locked_nearest or twenty_contentions or cross_radius or position_lock_expiry"
+python local.py -m pytest -q --tb=line
+python local.py -m docs.review_probes
+python local.py plans.py
+python local.py simulate.py default --seed 42 --output default.json
+python audit.py default.trace.json
+python local.py simulate.py eval --seed 42 --output eval.json
+python audit.py eval.trace.json
+~~~
+
 # Release verification | 22 December 2026
 
 [Live app](https://tomato-live-studio.onrender.com/) · [Backend change](https://github.com/staticdreamio/tomato-live/commit/9f2ebb64f798e226ff1702daac67f1d05ff23c42) · [Continuous integration](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) · [Rollback](release-checks.md) · [Walkthrough](walkthrough.md)
