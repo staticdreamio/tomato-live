@@ -77,8 +77,8 @@ export function displayMap(state, riderIndex) {
     marker.style.top = 100 * point.y / 540 + '%';
     marker.classList.toggle('moving', distance > 0 || (assigned && picked));
     marker.classList.toggle('near-bottom', point.y>381);
-    marker.classList.toggle('active', !done && !cancelled && active === i);
-    marker.classList.toggle('inactive', done || cancelled || (riderIndex >= 0 && !assigned));
+    marker.classList.toggle('active', !done && !cancelled && !order?.stale && active === i);
+    marker.classList.toggle('inactive', done || cancelled || (riderIndex >= 0 && !assigned) || (assigned && order.stale && !order.location));
     pickup[i].classList.toggle('active', !cancelled && !picked && !done && active === i);
   });
   $('shop').classList.toggle('occupied', riderIndex >= 0 && !done && !cancelled && (picked ? !progress : progress === 1));
@@ -87,5 +87,5 @@ export function displayMap(state, riderIndex) {
   $('eta').textContent = done ? 'Delivered' : cancelled ? 'Cancelled' :
     riderIndex < 0 ? 'Route preview' : order.stale || eta == null ? 'ETA unavailable' :
     eta === 0 && picked ? 'At drop-off' : 'ETA ' + Math.max(1,Math.ceil(eta / 60)) + ' min';
-  $('distance').textContent = remaining(state,riderIndex);
+  $('distance').textContent = order?.stale && order.location ? 'Last known' : remaining(state,riderIndex);
 }

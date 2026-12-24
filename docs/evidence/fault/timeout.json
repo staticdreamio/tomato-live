@@ -1,0 +1,103 @@
+{
+  "mode": "fault",
+  "elapsed": 91.68862800009083,
+  "result": {
+    "injected": [
+      "worker restart",
+      "late accept",
+      "silent rider",
+      "reconnect"
+    ],
+    "worker_restarts": 1,
+    "late_409": 1,
+    "stale_recovered": 1,
+    "stream_snapshots": 7,
+    "observations": [
+      {
+        "status": "READY",
+        "reason": "UNKNOWN",
+        "as_of": "2026-12-24T14:16:24.991292+05:30",
+        "last_update": null,
+        "expired_at": null,
+        "eta_seconds": null
+      },
+      {
+        "status": "READY",
+        "reason": "OFFER_TIMEOUT",
+        "as_of": "2026-12-24T14:16:55.478474+05:30",
+        "last_update": null,
+        "expired_at": "2026-12-24T14:16:55.397468+05:30",
+        "eta_seconds": null
+      },
+      {
+        "status": "READY",
+        "reason": "UNKNOWN",
+        "as_of": "2026-12-24T14:16:55.527191+05:30",
+        "last_update": "2026-12-24T14:16:24.365433+05:30",
+        "expired_at": "2026-12-24T14:16:55.397468+05:30",
+        "eta_seconds": 862
+      },
+      {
+        "status": "PICKED_UP",
+        "reason": "UNKNOWN",
+        "as_of": "2026-12-24T14:16:55.592915+05:30",
+        "last_update": "2026-12-24T14:16:55.561367+05:30",
+        "expired_at": "2026-12-24T14:16:55.397468+05:30",
+        "eta_seconds": 446
+      },
+      {
+        "status": "PICKED_UP",
+        "reason": "STALE_LOCATION",
+        "as_of": "2026-12-24T14:17:55.832709+05:30",
+        "last_update": "2026-12-24T14:16:55.561367+05:30",
+        "expired_at": "2026-12-24T14:16:55.397468+05:30",
+        "eta_seconds": null
+      },
+      {
+        "status": "PICKED_UP",
+        "reason": "UNKNOWN",
+        "as_of": "2026-12-24T14:17:55.875771+05:30",
+        "last_update": "2026-12-24T14:17:55.843922+05:30",
+        "expired_at": "2026-12-24T14:16:55.397468+05:30",
+        "eta_seconds": 23
+      },
+      {
+        "status": "DELIVERED",
+        "reason": "UNKNOWN",
+        "as_of": "2026-12-24T14:17:55.922300+05:30",
+        "last_update": null,
+        "expired_at": "2026-12-24T14:16:55.397468+05:30",
+        "eta_seconds": 0
+      }
+    ]
+  },
+  "audit": {
+    "events": {
+      "PLACED": 1,
+      "paid": 1,
+      "ACCEPTED": 1,
+      "READY": 1,
+      "offered": 2,
+      "peak": 1,
+      "expired": 1,
+      "assigned": 1,
+      "PICKED_UP": 1,
+      "DELIVERED": 1
+    },
+    "winners": 1,
+    "unique_offered": 1,
+    "unoffered": 0,
+    "server_seconds": {
+      "50": 0.4608428478240967,
+      "95": 0.4608428478240967,
+      "99": 0.4608428478240967
+    },
+    "remaining": 0,
+    "postgres": 170006,
+    "reassignment_seconds": {
+      "50": 0.525868,
+      "95": 0.525868,
+      "99": 0.525868
+    }
+  }
+}

@@ -17,7 +17,9 @@ def percentiles(values):
     }
 
 
-def replay(rows, caps, orders, claims, expected=None, receipts=None):
+def replay(
+    rows, caps, orders, claims, expected=None, receipts=None, expired_deadlines=None
+):
     """Replay lifecycle and occupancy in event sequence order.
 
     Old exported traces have four-field claims and no receipt IDs. New
@@ -30,6 +32,7 @@ def replay(rows, caps, orders, claims, expected=None, receipts=None):
     identified = receipts is not None
     actual = []
     ids = set()
+    expired_ids = set()
     counts = Counter()
     for o, k, data, t in rows:
         state = last.get(o)
@@ -79,6 +82,13 @@ def replay(rows, caps, orders, claims, expected=None, receipts=None):
         elif k == "expired":
             assert state == "READY" and o not in winners and o in held
             assert held[o][0] == (data["r"], data["slot"])
+            if expired_deadlines is not None:
+                offer_id = data["offer_id"]
+                assert (
+                    offer_id in expired_deadlines
+                    and ready[o] <= expired_deadlines[offer_id] <= t
+                )
+                expired_ids.add(offer_id)
         elif k == "no_candidate":
             assert state == "READY" and o not in held and o not in winners
         else:
@@ -96,6 +106,8 @@ def replay(rows, caps, orders, claims, expected=None, receipts=None):
             }[k]
             actual.append([o, *pair, release] + ([offer_id] if identified else []))
     assert not held and not slots
+    if expired_deadlines is not None:
+        assert set(expired_deadlines) == expired_ids
     assert sorted(actual) == sorted(list(row) for row in claims)
     assert orders == {o: [state, winners.get(o)] for o, state in last.items()}
     if identified:
@@ -131,6 +143,14 @@ def verify(expected=None, output=None):
             ),
             expected=expected,
         )
+        if output and any(row[3] == "expired" for row in trace["claims"]):
+            # An expiry event must follow the deadline. Assignment events
+            # come after the locked decision and cannot date that decision.
+            trace["expired_deadlines"] = dict(
+                d.execute(
+                    "select id,extract(epoch from deadline)::float8 from offers where state='expired'"
+                )
+            )
         report = replay(**trace)
         report["postgres"] = d.info.server_version
         report["reassignment_seconds"] = percentiles(
@@ -153,6 +173,9 @@ def replay_export(trace):
         raise ValueError("Empty workload trace")
     if not trace.get("expected"):
         raise ValueError("No expected assignment map")
+    if "receipts" in trace and any(row[1] == "expired" for row in trace["rows"]):
+        if not trace.get("expired_deadlines"):
+            raise ValueError("Missing expiry deadlines")
     return replay(**trace)
 
 

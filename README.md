@@ -13,6 +13,8 @@ Tomato Live follows a delivery from checkout to drop-off. The browser runs a rea
 
 In **Order support**, try “What is slowing down my order?” and expand **View evidence** to see the tools and server time. A resolved expiry is historical. An unknown reason means there is no current verified cause.
 
+**Test a missing rider update on this branch.** After Rider B takes over, select **Pause rider updates**. The delivery pauses but the tracking stream stays connected. After 60 seconds without a location update, the ETA disappears. Ask **Why is it delayed?** and compare the last known rider update with the earlier expiry. Select **Resume rider updates** to get a new ETA, then **Resume demo**. See the [recorded example](docs/evidence/fault/timeout.json) for a run with a worker restart.
+
 See the [verification tracker](docs/coverage.md) for current results and [release checks](docs/release-checks.md) for the rollback procedure. The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
 
 ## Feature status
@@ -139,13 +141,16 @@ python local.py simulate.py eval --seed 42 --output eval.json
 python audit.py eval.trace.json
 python local.py simulate.py eval --seed 42 --independent --output cadence.json
 python local.py simulate.py fault --output fault.json
+python audit.py fault.trace.json
 python local.py simulate.py hotspot --output hotspot.json
 python local.py simulate.py fanout --output fanout.json
 ~~~
 
 Run workloads on loopback via local.py. They refuse public targets. For the one-worker, local-quota profile set `TEST_PROFILE=studio` in the launcher environment. Add `--rtt-ms 80` to eval or default for artificial delay split between request and response. Omit the variable to return to two workers with database quotas.
 
-Run sequentially. Pings and offer polling run independently from service. Use --no-independent to couple pings to polling. Client timings include the simulator queue. A failed latency target emits a warning in CI. The fault preset restarts one launcher-owned worker. Only healthy workloads export a full replay trace. These contain synthetic IDs, event times, distances and slot numbers. Use ordinary Python with assertions enabled. [Results and limitations](docs/coverage.md).
+Run sequentially. Independent rider clocks start across the first five seconds and repeat every five seconds. Use `--burst-pings` to start all 100 within one second as in earlier trials, or `--no-independent` to couple movement to polling. Offer polls can use 14 of the 24 HTTP connections at once. Client time includes both queues. The report separates queue wait from in-flight duration by operation. A missed latency target emits a warning in CI.
+
+The fault preset restarts one launcher-owned worker and waits through a real 30-second expiry and 60 seconds of silence after pickup. The default, eval and fault presets export replay files when given an output path. Use ordinary Python with assertions enabled. [Results and limitations](docs/coverage.md).
 
 ## Support configuration
 

@@ -1,3 +1,65 @@
+# Current delays and earlier timeouts | 24 December 2026
+
+[Fault observations](evidence/fault/timeout.json) · [Replay trace](evidence/fault/timeout.trace.json) · [Workload timings](evidence/client-2026-12-24.json) · [Demo steps](walkthrough.md#extra-minute-for-a-tracking-interruption) · [CI](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml)
+
+This candidate started at 9b4bf9e. Verification ran on Windows with Python 3.13.2, PostgreSQL 17.6, fresh databases on loopback and the free local classifier. The one-worker Studio profile uses process-local rate limits. The two-worker default profile uses SQL limits. The live service stayed on a127ab9 during development. Deployment and live checks belong to the release pass.
+
+|Phase and priority|Implementation and check|Result and limits|
+|---|---|---|
+|0 · P0 M5, M7|Run test_stale_after_expiry and test_current_timeout_is_not_also_historical against the original support.py.|Three failures. Tracking omitted the last known time, a stale delay answer gave the earlier expiry alone, and a current timeout was described twice. The integration failure also showed different timestamp formats.|
+|1 · P0 tracking and delay|support.answer uses snapshot.location.seen and the most recent expired event in the authorized timeline. test_delay_after_timeout compares REST, reconnected SSE, support, route and admin results.|The current cause changed from OFFER_TIMEOUT to UNKNOWN on assignment, STALE_LOCATION on silence and UNKNOWN on recovery. A missing position supplied no timestamp. Another customer got 403 on all three customer reads. The delivered order disappeared from the route and open delays.|
+|2 · P0 deadline and replay|The same test confirms the acceptance is blocked before a shortened deadline. scenarios.fault uses the real 30-second window, restarts one worker and waits 60 seconds after a new pickup ping. audit.replay checks releases and expiry deadlines.|The late rider got 409. The second rider won once and delivered. Seven matching snapshots, one expired reservation and zero open claims. test_fault_trace rejected a wrong winner, a wrong release, a substituted expiry ID, a future deadline and an absent deadline map.|
+|3 · P0 demo|web/app.js and web/map.js use server state for the paused rider. ci/browser.py requests the exact support question so an automatic status reply cannot satisfy the check.|The first test listened to all support replies and caught the automatic delivery update. After matching the question, Chrome passed desktop checkout and mobile timeout, pause, reload, real stale ETA, recovery and final delivery. Four orders, one expiry, no open claims. All three bonus checks passed.|
+|4 · P1 simulation latency|simulate.RequestBudget limits simultaneous polls to 14 within 24 connections. test_polls_leave_room_for_updates exercises 100 competing readers. first_ping staggers rider clocks. The burst option preserves the original start pattern.|See the timing comparison below. The connection budget belongs to the private simulator. No public rate limits, dispatch deadlines or rider freshness thresholds changed.|
+|5 · P1 regression|Run the full test suite once in each profile, then docs.review_probes.|102 passed in 109.84 s with two workers and 102 in 108.89 s with one. No reservations remained. Eight stored traces covered 2,100 healthy deliveries. The independent probe also rejected 224 invalid transitions and two corrupt histories.|
+
+### One order through recovery
+
+The first offer expired. Rider B took over and reported a new location after pickup. At the next check the last location was 60.27 seconds old. The current ETA disappeared, and the reply showed both the last rider update and earlier expiry. The next ping restored an ETA of 23 seconds. Delivery returned zero. After assignment, the earlier expiry remained in the last 12 events. A much older event can fall outside this window.
+
+A separate hotspot test delivered the control order in 0.188 seconds while six orders contended for a single slot. The last competing offer appeared at 0.903 seconds. For 100 simultaneous readers the tracking p95 from ping send was 0.115 seconds. Some stream updates arrived before the HTTP acknowledgment. The two observations use different response paths.
+
+### Client latency investigation
+
+All runs used seed 42, 100 riders, capacity two and accelerated service. The 200-order run schedules over 40 seconds and the 300-order run over 120 seconds. Each trial started on a fresh database without warm-up. Some independent test processes overlapped. Each row below shows the median and worst of three per-run percentiles in seconds. The client clock starts before sending READY and includes queuing, transport and polling. The database clock measures READY to the first offer event.
+
+|Profile and schedule|Client p95 median / worst|Client p99 median / worst|Database p95 median / worst|Runs meeting both client targets|
+|---|---:|---:|---:|---:|
+|Two workers, 200 orders, 180 ms, original burst|2.876 / 3.568|3.080 / 5.683|0.094 / 0.100|0/3|
+|Two workers, 200 orders, 180 ms, burst and poll limit|2.711 / 5.599|3.091 / 6.648|0.111 / 0.840|1/3|
+|Two workers, 200 orders, 180 ms, spread and poll limit|2.006 / 2.092|2.186 / 2.395|0.094 / 0.104|3/3|
+|Studio, 200 orders, spread and poll limit|0.848 / 3.558|0.897 / 4.234|0.110 / 0.111|2/3|
+|Studio, 300 orders, spread and poll limit|0.888 / 1.065|0.932 / 1.400|0.111 / 0.118|3/3|
+
+In the slow Studio run at 200 orders, p95 client time was 3.558 s and p99 was 4.234 s. Offer polls waited 2.403 s at p95 just to start a request. Database dispatch p95 was 0.109 s. A separate repeat with no other project checks running measured 1.344 s at p95 and 1.591 s at p99. The outlier stays in the three-run comparison. All three 300-order Studio runs met both targets.
+
+Across 18 private benchmark runs, including the baseline and intermediate versions, 3,900 deliveries matched the expected winners. The audit and a separate reader found no duplicate winners, overlapping slots, expired accepts, unresolved orders or residual claims. Peak occupancy was two. The six regular Studio runs account for 1,500 of these orders. The fault and browser runs are separate.
+
+With 180 ms added round-trip time, the original schedule synchronized the first 100 pings inside one second, repeating the burst every five seconds. Limiting polls alone helped READY requests but left a slow outlier. Staggering the same independent clocks over five seconds spread the load. The runs still generate five-second updates and include time spent waiting for either gate. With the new client, `--burst-pings` restores the earlier pattern and retains the poll cap.
+
+In single two-worker runs with no added delay, client p95 went from 0.805 s on the baseline to 2.014 s on the candidate. Database p95 went from 0.095 to 0.097 s. The candidate still met the 2.5 s target, but this variation deserves monitoring. The experiments measure a private load generator with different request timing. They do not establish a hosted speedup or the exact cause of the 23 December outlier.
+
+### Reproduce this candidate
+
+Use the [README setup](../README.md#run-against-an-isolated-database) and run the commands sequentially. Use `TEST_PROFILE=studio` for the Studio checks and unset it for the two-worker comparisons. Keep each run's output separate. The full browser journey requires Playwright and Chromium and takes over two minutes. For the original comparison run 9b4bf9e with `--rtt-ms 180` and no burst flag.
+
+~~~sh
+python local.py -m pytest -q --tb=line
+python local.py -m docs.review_probes
+python local.py simulate.py fault --output fault.json
+python audit.py fault.trace.json
+python audit.py docs/evidence/fault/timeout.trace.json
+python local.py simulate.py default --seed 42 --rtt-ms 180 --burst-pings --output burst.json
+python local.py simulate.py default --seed 42 --rtt-ms 180 --output spread.json
+python local.py simulate.py default --seed 42 --output default.json
+python audit.py default.trace.json
+python local.py simulate.py eval --seed 42 --output eval.json
+python audit.py eval.trace.json
+python local.py simulate.py hotspot --output hotspot.json
+python local.py simulate.py fanout --output fanout.json
+python local.py ci/browser.py
+~~~
+
 # Dispatch under load | 23 December 2026
 
 [Timing and workload data](evidence/dispatch-2026-12-23.json) · [Worker](../worker.py) · [Regression tests](../test_dispatch.py) · [Integration runs](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) · [Walkthrough](walkthrough.md)

@@ -97,6 +97,7 @@ $('help').onclick=()=>openModal('How the demo works',`
   <p>Select a meal and run an automated delivery, or use the order button to advance one step at a time.</p>
   <p><b>Standard</b> assigns the closest rider. <b>Rider timeout</b> lets the first offer expire after 30 seconds before a second rider takes over. Offer clocks keep running while automation is paused.</p>
   <p>The map is a schematic of Bandra. Positions are simulated and sent to the live service. The ETA uses straight-line distances and a pickup allowance.</p>
+  <p>After assignment, choose <b>Pause rider updates</b> to stop movement and location updates. Tracking stays connected. After 60 seconds without a location update, ask about the delay. Resume rider updates, then resume the demo.</p>
   <p>Open <b>Checks</b> to test surge dispatch, a two-stop route and customer support limits in a separate session.</p>
   <p>Each run has its own test accounts. No real payment or delivery occurs. Reset to start another order.</p>`);
 $('menu').onclick=()=>{
@@ -171,15 +172,55 @@ async function refreshLog(){
   }
 }
 
+function localStamp(value){
+  if(!value || !Number.isFinite(Date.parse(value)))return null;
+  const date=new Date(value);
+  const stamp=document.createElement('time');
+  stamp.dateTime=value;
+  stamp.title=date.toLocaleString();
+  stamp.textContent=date.toLocaleTimeString(undefined,{hour12:false});
+  return stamp;
+}
+
+// A narrower transcript wraps the same reply onto more lines. Keep the end
+// visible unless the reader scrolled back to inspect an earlier answer.
+const transcript=$('messages');
+const atBottom=()=>transcript.scrollHeight-transcript.scrollTop-transcript.clientHeight<20;
+let followReplies=true;
+transcript.onscroll=()=>{if(transcript.clientHeight)followReplies=atBottom()};
+new ResizeObserver(()=>{
+  if(followReplies)transcript.scrollTop=transcript.scrollHeight;
+}).observe(transcript);
+
 function drawMessages(){
-  const box=$('messages');
-  const bottom=box.scrollHeight-box.scrollTop-box.clientHeight<20;
-  box.replaceChildren(...state.messages.map(({text,type,tools,reason,time})=>{
+  const box=transcript;
+  const bottom=atBottom();
+  const latest=state.messages.findLastIndex(m=>m.type==='reply');
+  box.replaceChildren(...state.messages.map(({text,type,tools,reason,time,seen,expired},index)=>{
     const p=document.createElement('p');
     p.textContent=text;
     p.className=type;
     if(!tools?.length)return p;
+    for(const [event,label,value] of [
+      ['seen','Last rider update',seen],
+      ['expired',reason==='OFFER_TIMEOUT'?'Offer expired':'Earlier offer expired',expired]
+    ]){
+      const stamp=localStamp(value);
+      if(!stamp)continue;
+      stamp.dataset.event=event;
+      const line=document.createElement('small');
+      line.append(label,stamp);
+      p.append(line);
+    }
     const group=document.createElement('div');
+    if(index<latest){
+      const prior=document.createElement('small');
+      prior.className='prior-reply';
+      prior.textContent='Earlier reply';
+      const checked=localStamp(time);
+      if(checked)prior.append(' · ',checked);
+      group.append(prior);
+    }
     const details=document.createElement('details');
     details.className='evidence';
     const summary=document.createElement('summary');
@@ -223,7 +264,9 @@ function supportText({snapshot,reason,timeline=[],answer}) {
   };
   if(!statusText[status])return answer;
   const details=[statusText[status]];
-  if(stale)details.push('Rider updates have stopped. The ETA is unavailable.');
+  if(stale)details.push(snapshot.location ?
+    'Only the last known rider location is available. The ETA is unavailable.' :
+    'Rider location and ETA are unavailable.');
   else if(eta!=null && status!=='DELIVERED'){
     if(eta===0)details.push('Your rider is at the drop-off.');
     else details.push('Estimated arrival in '+Math.ceil(eta/60)+' min.');
@@ -236,7 +279,15 @@ function supportText({snapshot,reason,timeline=[],answer}) {
     details.push('An earlier rider offer expired.');
   return details.join(' ');
 }
-async function ask(question) {
+let pendingAssignment=false;
+function assignmentReply(){
+  // Let a customer's in-flight question finish first. The automatic update
+  // uses a new authorized snapshot and adds no message in the customer's name.
+  if(asking)pendingAssignment=true;
+  else ask('Why is my order delayed?',true);
+}
+
+async function ask(question,followUp=false) {
   if(asking||!question.trim())return;
   if(!state.order){
     state.messages=[{text:'Place an order to ask about its location or delivery time.',type:'hint'}];
@@ -245,13 +296,16 @@ async function ask(question) {
   }
   const run=state;
   state.messages=state.messages.filter(m=>m.type!=='hint').slice(-6);
-  state.messages.push({text:question,type:'user'});
+  if(!followUp)state.messages.push({text:question,type:'user'});
   asking=true;
   drawMessages();
   try {
     const data=await request('/api/support/ask',customer(),{question,order_id:run.order.id});
     if(state!==run)return;
-    run.messages.push({type:'reply',text:supportText(data),tools:data.selected_tools,reason:data.reason,time:data.as_of});
+    run.messages.push({
+      type:'reply',text:supportText(data),tools:data.selected_tools,reason:data.reason,time:data.as_of,
+      seen:data.snapshot?.location?.seen,expired:data.timeline?.find(event=>event.kind==='expired')?.at
+    });
     run.mode=data.mode;
   } catch(err) {
     if(run===state)run.messages.push({type:'hint',text:err.message});
@@ -259,6 +313,10 @@ async function ask(question) {
     if(run===state){
       asking=false; store();drawMessages();
       $('messages').scrollTop=$('messages').scrollHeight;
+      if(pendingAssignment){
+        pendingAssignment=false;
+        if(!terminal())assignmentReply();
+      }
     }
   }
 }
@@ -275,6 +333,7 @@ function action(){
   if(unavailable)return ['Session expired','Reset the demo to start a new order',true];
   if(!order)return ['Place order','Manual mode · Simulated payment'];
   if(terminal())return ['Start a new order','This simulation has ended.'];
+  if(state.signalPaused)return ['Rider updates paused','Resume rider updates in Delivery progress',true];
   if(!order.paid)return ['Pay '+currency(order.total/100),'Simulated payment · No charge'];
   if(order.status==='PLACED')return ['Accept order','Restaurant · Confirm the order'];
   if(order.status==='ACCEPTED')return ['Mark ready','Restaurant · Send to dispatch'];
@@ -296,6 +355,25 @@ function action(){
   return ['Confirm delivery',label+'At the customer'];
 }
 
+function renderSignal(assigned){
+  const panel=$('signal');
+  panel.hidden=!assigned||terminal()||unavailable;
+  if(panel.hidden)return;
+  const {order,signalPaused}=state;
+  const stamp=localStamp(order.location?.seen);
+  const status=$('signal-status');
+  if(stamp)status.replaceChildren(order.stale?'Last known · ':'Last update · ',stamp);
+  else status.textContent=order.stale?'Location unavailable':'Waiting for location';
+  panel.classList.toggle('paused',!!signalPaused);
+  const button=$('rider-signal');
+  button.disabled=busy;
+  const text=signalPaused?'Resume rider updates':'Pause rider updates';
+  if(button.textContent!==text)button.innerHTML=icon(signalPaused?'play':'pause')+text;
+  const note=order.stale ? 'The ETA will return with the next location update.' :
+    signalPaused?'Updates paused. The ETA clears 60 seconds after the last rider update.':'';
+  if($('signal-note').textContent!==note)$('signal-note').textContent=note;
+}
+
 function render() {
   const order=state.order;
   const assigned=riderIndex()>=0;
@@ -314,7 +392,7 @@ function render() {
   $('scenario').value=state.scenario;
   $('scenario-label').textContent=$('scenario').selectedOptions[0].textContent;
   $('scenario').disabled=locked;
-  $('run').disabled=unavailable||(busy&&!auto);
+  $('run').disabled=unavailable||(busy&&!auto)||!!state.signalPaused;
   const runLabel=auto?'Pause demo':terminal()?'Run again':order?'Resume demo':'Run live demo';
   if($('run').textContent.trim()!==runLabel)$('run').innerHTML=icon(auto?'pause':'play')+runLabel;
   $('reset').disabled=busy;
@@ -339,6 +417,7 @@ function render() {
   $('stream').textContent=terminal()?labels[order.status]:unavailable?'Session expired':connected?'Live tracking':order?'Connecting…':'Ready to start';
   $('progress-text').textContent=!order?'':terminal()?'':assigned?riderName(riderIndex())+' · '+(state.order.status==='READY'?'To restaurant':'To customer'):
     state.offer?riderName(state.offer.index)+' · '+secondsLeft()+'s left':labels[order.status];
+  renderSignal(assigned);
   $('expiry').hidden=!state.lateCode;
   $('expiry').textContent=state.lateCode?riderName(state.first.index)+' timed out · Late acceptance rejected (HTTP '+state.lateCode+')':'';
   if(!$('demo').hidden)displayMap(state,riderIndex());
@@ -370,10 +449,11 @@ function applyOrder(incoming) {
       state.group.positions[rider]={lat,lng};
     }
   }
-  if(terminal()){state.order.location=null; state.order.eta_seconds=0;}
+  if(terminal()){state.signalPaused=false; state.order.location=null; state.order.eta_seconds=0;}
   if(incoming.rider_id)state.offer=null;
   if(newStage)refreshLog();
   store();render();
+  if(state.lateCode && !current?.rider_id && incoming.rider_id && !terminal())assignmentReply();
 }
 async function track(run){
   stream?.abort();
@@ -446,7 +526,7 @@ async function ping(i,point=state.group.positions[i]){
 }
 async function pingAll(){
   const run=state;
-  if(!run.order||terminal()||busy||heartbeat||unavailable)return;
+  if(!run.order||terminal()||run.signalPaused||busy||heartbeat||unavailable)return;
   const i=riderIndex();
   try{
     heartbeat=i===-1 ? Promise.all([ping(0),ping(1)]) : ping(i);
@@ -454,6 +534,25 @@ async function pingAll(){
   }catch(err){if(run===state)fail(err)}
   finally{heartbeat=null;}
 }
+$('rider-signal').onclick=async()=>{
+  const rider=riderIndex();
+  if(rider<0||busy||terminal()||unavailable)return;
+  auto=false;
+  if(!state.signalPaused){
+    state.signalPaused=true;
+    store();render();
+    return;
+  }
+  busy=true;toast();render();
+  try{
+    if(heartbeat)await heartbeat;
+    await ping(rider);
+    state.signalPaused=false;
+    store();
+    await snapshot();
+  }catch(err){fail(err)}
+  finally{busy=false;render();}
+};
 const acceptOffer=offer=>request(riderPath(offer.index)+'/offers/'+offer.offer_id+'/accept',state.group.riders[offer.index],null);
 
 async function poll(){
@@ -533,7 +632,7 @@ async function advance(){
       applyOrder(await acceptOffer(selected));
       const {stops}=await request(riderPath(selected.index)+'/route',group.riders[selected.index]);
       if(!stops.some(s=>s.order_id===order.id))throw new Error('The order has no active stop. Refresh before continuing.');
-      if(state.messages.length===0)ask('Where is my order?');
+      if(!state.lateCode && state.messages.length===0)ask('Where is my order?');
     }else if(state.progress<1){
       const end=order.status==='READY'?group.shop:group.dropoff;
       const from=group.positions[rider];
@@ -566,6 +665,7 @@ async function advance(){
 
 function fresh(repeat=false){
   stream?.abort(); connected=false;auto=false;asking=false;unavailable=false;
+  pendingAssignment=false;
   resetMap();
   timeOffset=0;
   const {item,quantity,scenario}=state;

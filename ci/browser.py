@@ -16,6 +16,59 @@ assert BASE in (
 SHOTS = Path(os.getenv("SCREENSHOTS", "screenshots"))
 
 
+def delay_reply(page, reason):
+    # Automatic status updates also call this endpoint after delivery.
+    question = "Why is it delayed?"
+    with page.expect_response(
+        lambda res: (
+            res.url.endswith("/api/support/ask")
+            and res.request.method == "POST"
+            and res.request.post_data_json["question"] == question
+        )
+    ) as response:
+        page.get_by_role("button", name=question).click()
+    assert response.value.ok
+    data = response.value.json()
+    assert data["reason"] == reason
+    reply = page.locator("#messages .reply").last
+    expiry = next(e["at"] for e in data["timeline"] if e["kind"] == "expired")
+    expect(reply.locator("time[data-event=expired]")).to_have_attribute(
+        "datetime", expiry
+    )
+    expect(reply).to_contain_text("An earlier rider offer expired.")
+    return reply, data["snapshot"]
+
+
+def check_rider_signal(page):
+    button = page.locator("#rider-signal")
+    button.click()
+    expect(button).to_contain_text("Resume rider updates")
+    expect(page.locator("#signal-note")).to_contain_text("60 seconds")
+    page.reload()
+    expect(page.locator("#stream")).to_have_text("Live tracking", timeout=15000)
+    expect(button).to_contain_text("Resume rider updates")
+    expect(page.locator("#step")).to_be_disabled()
+    expect(page.locator("#run")).to_be_disabled()
+    expect(page.locator("#signal-status")).to_contain_text("Last known", timeout=75000)
+    expect(page.locator("#eta")).to_have_text("ETA unavailable")
+    stale, snapshot = delay_reply(page, "STALE_LOCATION")
+    seen = snapshot["location"]["seen"]
+    assert snapshot["stale"] and snapshot["eta_seconds"] is None
+    expect(stale.locator("time[data-event=seen]")).to_have_attribute("datetime", seen)
+    expect(stale).to_contain_text("ETA is unavailable")
+    page.screenshot(path=SHOTS / "stale-location.png", full_page=True)
+    button.click()
+    expect(button).to_contain_text("Pause rider updates", timeout=15000)
+    expect(page.locator("#eta")).to_contain_text("min")
+    fresh, snapshot = delay_reply(page, "UNKNOWN")
+    assert not snapshot["stale"] and snapshot["eta_seconds"] > 0
+    assert snapshot["location"]["seen"] != seen
+    expect(fresh).to_contain_text("Estimated arrival")
+    page.screenshot(path=SHOTS / "rider-recovered.png", full_page=True)
+    page.locator("#run").click()
+    print("Rider signal pause, reload, stale ETA, evidence and recovery verified")
+
+
 def run(browser, name, width, height, scenario):
     page = browser.new_page(viewport=dict(width=width, height=height))
     errors = []
@@ -36,6 +89,10 @@ def run(browser, name, width, height, scenario):
     expect(page.locator("#status")).to_have_text("Assigned", timeout=10000)
     expect(page.locator("#stream")).to_have_text("Live tracking")
     expect(page.locator("#messages .reply").first).to_be_visible()
+    if scenario == "timeout":
+        expect(page.locator("#messages .reply").last).to_contain_text(
+            "Rider B", timeout=12000
+        )
     page.screenshot(path=SHOTS / f"{name}-assigned.png", full_page=True)
     page.locator("#messages .evidence summary").first.click()
     expect(page.locator("#messages .evidence[open] small").first).to_contain_text(
@@ -50,12 +107,14 @@ def run(browser, name, width, height, scenario):
             "#run"
         ).inner_text().strip().lower().startswith(("resume", "run", "continue")):
             page.locator("#run").click()
+    else:
+        check_rider_signal(page)
     expect(page.locator("#status")).to_have_text("In transit", timeout=20000)
     expect(page.locator("#status")).to_have_text("Delivered", timeout=20000)
     if scenario == "timeout":
-        page.get_by_role("button", name="Why is it delayed?").click()
-        reply = page.locator("#messages .reply").last
-        expect(reply).to_contain_text("An earlier rider offer expired.", timeout=15000)
+        reply, snapshot = delay_reply(page, "UNKNOWN")
+        assert snapshot["status"] == "DELIVERED" and snapshot["eta_seconds"] == 0
+        expect(reply.locator("time[data-event=seen]")).to_have_count(0)
         expect(reply).to_contain_text("delivered")
         expect(reply).to_contain_text("no confirmed cause of delay")
         page.locator("#messages .evidence summary").last.click()

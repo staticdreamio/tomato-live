@@ -31,7 +31,7 @@ jobs:
           TEST_PROFILE: studio
         run: >-
           python local.py -m pytest -q -k
-          "locked_orders or brief_nearest or snapshot_parity or missing_position or matching_role or test_demo or supply_wakeup"
+          "locked_orders or brief_nearest or snapshot_parity or missing_position or matching_role or test_demo or supply_wakeup or delay_after_timeout"
       - name: Inspect dispatch plans and check the availability batch limits
         run: python local.py plans.py
       - run: python local.py recovery
@@ -47,6 +47,7 @@ jobs:
           for mode in fault hotspot fanout eval; do
             python local.py simulate.py "$mode" --output "measurements/$mode.json"
           done
+          python audit.py measurements/fault.trace.json
           python audit.py measurements/eval.trace.json
       - uses: actions/upload-artifact@v4
         if: always()

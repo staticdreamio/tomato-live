@@ -8,6 +8,7 @@ import uuid
 import random
 import argparse
 import subprocess
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from audit import percentiles, verify
 import collections
@@ -47,7 +48,50 @@ def private_target(url):
     return os.getenv("TOMATO_ISOLATED") == "1" and url == f"http://127.0.0.1:{port}"
 
 
-async def main(mode, seed, output, independent=True, rtt_ms=0):
+class RequestBudget:
+    """Bound HTTP demand without letting offer polls take every connection."""
+
+    connections = 24
+    polls = 14
+
+    def __init__(self):
+        self.all_requests = asyncio.Semaphore(self.connections)
+        self.poll_requests = asyncio.Semaphore(self.polls)
+        self.waits = collections.defaultdict(list)
+        self.durations = collections.defaultdict(list)
+
+    @asynccontextmanager
+    async def request(self, operation):
+        queued = time.monotonic()
+        gate = self.poll_requests if operation == "poll" else nullcontext()
+        # Wait for the narrower limit first. A queued poll must hold no
+        # shared capacity while an order or location update is waiting.
+        async with gate, self.all_requests:
+            started = time.monotonic()
+            self.waits[operation].append(started - queued)
+            try:
+                yield
+            finally:
+                self.durations[operation].append(time.monotonic() - started)
+
+    def report(self):
+        return {
+            op: dict(
+                calls=len(values),
+                queue_seconds=percentiles(values),
+                in_flight_seconds=percentiles(self.durations[op]),
+            )
+            for op, values in self.waits.items()
+        }
+
+
+def first_ping(i, count, jitter, burst):
+    # One phase per rider within each five-second cycle. Consume the same
+    # random draw in either mode to keep the seeded coordinates comparable.
+    return jitter if burst else 5 * (i + jitter) / count
+
+
+async def main(mode, seed, output, independent=True, rtt_ms=0, burst=False):
     if not private_target(URL):
         raise ValueError("Use local.py on loopback for workloads")
     count, period = (300, 120) if mode == "eval" else (200, 40)
@@ -63,13 +107,11 @@ async def main(mode, seed, output, independent=True, rtt_ms=0):
     # Keep a bounded queue outside the HTTP connection pool. Independent
     # rider tasks still run on their own clocks and observed latencies
     # include any time spent waiting for a client connection.
-    concurrency = 24
-    pending = asyncio.Semaphore(concurrency)
-    queue_times = []
+    budget = RequestBudget()
     read_retries = 0
     limits = httpx.Limits(
-        max_connections=concurrency,
-        max_keepalive_connections=concurrency,
+        max_connections=budget.connections,
+        max_keepalive_connections=budget.connections,
         keepalive_expiry=3,
     )
     async with httpx.AsyncClient(base_url=URL, timeout=45, limits=limits) as client:
@@ -77,9 +119,12 @@ async def main(mode, seed, output, independent=True, rtt_ms=0):
         async def call(path, actor=None, body=None, **kw):
             if actor:
                 kw.setdefault("headers", {}).update(auth(actor))
-            enqueued = time.monotonic()
-            async with pending:
-                queue_times.append(time.monotonic() - enqueued)
+            operation = path.rsplit("/", 1)[-1]
+            if operation == "status":
+                operation = body["status"]
+            elif operation == "offers":
+                operation = "poll"
+            async with budget.request(operation):
                 if rtt_ms:
                     await asyncio.sleep(rtt_ms / 2000)
                 if body is None and "content" not in kw:
@@ -182,7 +227,7 @@ async def main(mode, seed, output, independent=True, rtt_ms=0):
 
         async def movement(i, r):
             rng = random.Random(seed * 1000 + i)
-            due = start + rng.random()
+            due = start + first_ping(i, len(riders), rng.random(), burst)
             last = None
             while not stopped.is_set():
                 try:
@@ -259,6 +304,9 @@ async def main(mode, seed, output, independent=True, rtt_ms=0):
         report = dict(
             mode=mode,
             independent_movement=independent,
+            ping_schedule=("burst" if burst else "spread")
+            if independent
+            else "coupled",
             seed=seed,
             created=len(ready),
             offered=len(seen),
@@ -280,9 +328,13 @@ async def main(mode, seed, output, independent=True, rtt_ms=0):
             poll_seconds=percentiles(poll_intervals),
             ready_http_seconds=percentiles(ready_times),
             loop_lag_seconds=percentiles(loop_lag),
-            http_concurrency=concurrency,
+            http_concurrency=budget.connections,
+            poll_concurrency=budget.polls,
             read_retries=read_retries,
-            client_queue_seconds=percentiles(queue_times),
+            client_queue_seconds=percentiles(
+                wait for waits in budget.waits.values() for wait in waits
+            ),
+            client_by_operation=budget.report(),
         )
         if isolated:
             report["api_pool_wait_ms_total"] = await pool_wait() - pool_start
@@ -321,6 +373,11 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output")
     parser.add_argument(
+        "--burst-pings",
+        action="store_true",
+        help="Start all independent rider clocks within one second, as in earlier trials",
+    )
+    parser.add_argument(
         "--independent",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -335,17 +392,28 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not private_target(URL):
         parser.error("Use python local.py simulate.py on an isolated loopback instance")
+    if args.burst_pings and (
+        not args.independent or args.mode not in ("default", "eval")
+    ):
+        parser.error("--burst-pings requires independent movement in default or eval")
     if not 0 <= args.rtt_ms <= 500 or (
         args.rtt_ms and args.mode not in ("default", "eval")
     ):
         parser.error("Use 0-500 ms on default or eval")
     if args.mode in ("default", "eval"):
         asyncio.run(
-            main(args.mode, args.seed, args.output, args.independent, args.rtt_ms)
+            main(
+                args.mode,
+                args.seed,
+                args.output,
+                args.independent,
+                args.rtt_ms,
+                args.burst_pings,
+            )
         )
     else:
         if os.getenv("TOMATO_ISOLATED") != "1":
             parser.error("use python local.py for isolated scenarios")
         from scenarios import run
 
-        save(run(args.mode), args.output)
+        save(run(args.mode, args.output), args.output)

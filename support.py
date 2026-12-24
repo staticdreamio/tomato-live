@@ -4,6 +4,7 @@ import httpx
 import re
 import math
 from collections import Counter
+from datetime import datetime
 
 
 # Small multinomial Naive Bayes router. Labels choose read tools only.
@@ -54,6 +55,13 @@ def local_tools(question):
     ):
         calls.extend(["get_delay", "get_timeline"])
     return calls
+
+
+def timestamp(value):
+    """Use the same ISO 8601 instant as the serialized snapshot and timeline."""
+    if isinstance(value, datetime):
+        return value.isoformat().replace("+00:00", "Z")
+    return value
 
 
 def answer(question, facts):
@@ -125,7 +133,9 @@ def answer(question, facts):
     s = results["get_order"]
     msg = "Order status is " + s["status"] + ". "
     if s["stale"]:
-        msg += "Location is stale. "
+        msg += "Rider location is stale. "
+        if s["location"] and s["location"].get("seen"):
+            msg += f"Last rider update at {timestamp(s['location']['seen'])}. "
     elif s["location"]:
         msg += f"Rider at {s['location']['lat']:.5f}, {s['location']['lng']:.5f}. "
     msg += (
@@ -137,7 +147,7 @@ def answer(question, facts):
         return dict(answer=msg.strip(), snapshot=s, **diagnostics)
     reasons = {
         "UNKNOWN": "No verified delay cause.",
-        "STALE_LOCATION": "Rider updates stopped.",
+        "STALE_LOCATION": "",
         "NO_ELIGIBLE_RIDER": "No eligible rider on the last search.",
         "OFFER_TIMEOUT": "A rider offer expired.",
         "PREPARATION_OVERDUE": "Preparation exceeded 15 minutes.",
@@ -145,13 +155,16 @@ def answer(question, facts):
     reason = results["get_delay"]
     if reason not in reasons:
         reason = "UNKNOWN"
-    msg += reasons[reason]
     timeline = results["get_timeline"]
     prior = next((e for e in timeline if e["kind"] == "expired"), None)
-    if prior:
-        msg += f" Earlier offer expired at {prior['at']}."
-    elif reason == "STALE_LOCATION" and s["location"]:
-        msg += f" Last update at {s['location']['seen']}."
-    elif timeline and reason != "UNKNOWN":
-        msg += f" Latest event at {timeline[0]['at']}."
-    return dict(answer=msg, snapshot=s, reason=reason, timeline=timeline, **diagnostics)
+    if reason == "OFFER_TIMEOUT" and prior:
+        msg += f"A rider offer expired at {timestamp(prior['at'])}."
+    else:
+        msg += reasons[reason]
+        if timeline and reason in ("NO_ELIGIBLE_RIDER", "PREPARATION_OVERDUE"):
+            msg += f" Latest event at {timestamp(timeline[0]['at'])}."
+        if prior:
+            msg = msg.rstrip() + f" Earlier offer expired at {timestamp(prior['at'])}."
+    return dict(
+        answer=msg.strip(), snapshot=s, reason=reason, timeline=timeline, **diagnostics
+    )

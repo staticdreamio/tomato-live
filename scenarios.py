@@ -9,13 +9,13 @@ import httpx
 from audit import percentiles, verify
 from test_live import (
     fixture,
+    check_delay,
     ready,
     ping,
     wait,
     move,
     accept,
     auth,
-    http,
     race,
     sql,
     origin,
@@ -29,22 +29,24 @@ def deliver(o, r, f):
         move(o, r, state).raise_for_status()
 
 
-def reconnect(c, o):
-    with http.stream("GET", "orders/" + o["id"] + "/track", headers=auth(c)) as res:
-        res.raise_for_status()
-        return next(
-            json.loads(line[6:])
-            for line in res.iter_lines()
-            if line.startswith("data: ")
-        )
-
-
 def fault():
     p, s, c, _, (a, b) = fixture(41, 2, 1)
     ping(b, dict(lat=41.036, lng=12)).raise_for_status()
     o = ready(c, s, p)
     old = wait(a)[0]
-    assert reconnect(c, o)["rider_id"] is None
+    evidence = []
+
+    def observe(reason, *, assigned=True, expired=True):
+        return check_delay(
+            c,
+            o,
+            reason,
+            expired=expired,
+            rider=b if assigned else None,
+            observations=evidence,
+        )
+
+    observe("UNKNOWN", assigned=False, expired=False)
     marker = Path(os.environ["RESTART_MARKER"])
     marker.touch()
     for _ in range(100):
@@ -54,22 +56,30 @@ def fault():
     assert not marker.exists()
     new = wait(b, seconds=36)[0]
     assert accept(a, old).status_code == 409
+    observe("OFFER_TIMEOUT", assigned=False)
     accept(b, new).raise_for_status()
-    assert reconnect(c, o)["rider_id"] == b["id"]
-    for _ in range(7):
+    assert observe("UNKNOWN")["eta_seconds"] > 0
+    move(o, b, "PICKED_UP").raise_for_status()
+    seen = ping(b, dict(lat=41.02, lng=12)).raise_for_status().json()["seen"]
+    assert observe("UNKNOWN")["location"]["seen"] == seen
+    # Measure a full minute of silence after pickup, independently of the
+    # initial 30-second offer clock. The other rider remains online.
+    for _ in range(12):
         time.sleep(5)
         ping(a, p).raise_for_status()
-    assert reconnect(c, o)["stale"]
-    ping(b, p).raise_for_status()
-    assert not reconnect(c, o)["stale"]
-    deliver(o, b, new)
+    assert observe("STALE_LOCATION")["location"]["seen"] == seen
+    ping(b, dict(lat=41.001, lng=12)).raise_for_status()
+    assert observe("UNKNOWN")["eta_seconds"] > 0
+    move(o, b, "DELIVERED").raise_for_status()
+    observe("UNKNOWN")
     return dict(
         injected=["worker restart", "late accept", "silent rider", "reconnect"],
         worker_restarts=1,
         late_409=1,
         stale_recovered=1,
-        reconnections=3,
-    )
+        stream_snapshots=len(evidence),
+        observations=evidence,
+    ), {o["id"]: b["id"]}
 
 
 def hotspot():
@@ -141,13 +151,13 @@ async def fanout():
     return results
 
 
-def run(mode):
+def run(mode, output=None):
     start = time.monotonic()
-    result = {
-        "fault": fault,
-        "hotspot": hotspot,
-        "fanout": lambda: asyncio.run(fanout()),
-    }[mode]()
-    audit = verify()
+    if mode == "fault":
+        result, expected = fault()
+        audit = verify(expected, output)
+    else:
+        result = {"hotspot": hotspot, "fanout": lambda: asyncio.run(fanout())}[mode]()
+        audit = verify()
     assert audit["events"]["DELIVERED"] == audit["winners"] > 0
     return dict(mode=mode, elapsed=time.monotonic() - start, result=result, audit=audit)

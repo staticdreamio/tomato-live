@@ -3,6 +3,48 @@ import pytest
 from support import answer, local_tools
 
 
+@pytest.mark.parametrize("question", ["Why is it late?", "Where is my order?"])
+def test_stale_after_expiry(question, monkeypatch):
+    monkeypatch.setenv("MODEL_ENABLED", "0")
+    last = "2026-12-24T10:05:03Z"
+    earlier = "2026-12-24T10:00:02Z"
+    snapshot = dict(
+        status="PICKED_UP", location=dict(seen=last), stale=True, eta_seconds=None
+    )
+    facts = dict(
+        snapshot=snapshot,
+        reason="STALE_LOCATION",
+        timeline=[
+            dict(kind="expired", at=earlier),
+            dict(kind="expired", at="2026-12-24T09:59:32Z"),
+        ],
+    )
+    result = answer(question, facts)
+    msg = result["answer"]
+    assert "ETA unavailable" in msg and last in msg
+    if "get_delay" in result["selected_tools"]:
+        assert msg.index(last) < msg.index(earlier) and "09:59" not in msg
+    else:
+        assert earlier not in msg
+    snapshot["location"] = None
+    missing = answer(question, facts)["answer"]
+    assert "Last rider update at" not in missing and last not in missing
+
+
+def test_current_timeout_is_not_also_historical(monkeypatch):
+    monkeypatch.setenv("MODEL_ENABLED", "0")
+    result = answer(
+        "Why is it late?",
+        dict(
+            snapshot=dict(status="READY", stale=False, location=None, eta_seconds=None),
+            reason="OFFER_TIMEOUT",
+            timeline=[dict(kind="expired", at="10:00")],
+        ),
+    )
+    assert result["answer"].count("expired") == 1
+    assert "Earlier" not in result["answer"] and "10:00" in result["answer"]
+
+
 @pytest.mark.parametrize(
     "question,delay",
     [

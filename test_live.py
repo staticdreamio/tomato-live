@@ -223,6 +223,152 @@ def test_tracking_snapshot_parity():
         move(o, s, "CANCELLED").raise_for_status()
 
 
+def check_delay(c, order, reason, *, expired=False, rider=None, observations=None):
+    """Compare independent reads at one stable point in the delivery."""
+    url = "orders/" + order["id"]
+    snapshot = http.get(url, headers=auth(c)).raise_for_status().json()
+    with http.stream("GET", url + "/track", headers=auth(c)) as stream:
+        stream.raise_for_status()
+        frame = next(
+            json.loads(line[6:])
+            for line in stream.iter_lines()
+            if line.startswith("data: ")
+        )
+    reply = (
+        http.post(
+            "support/ask",
+            headers=auth(c),
+            json=dict(order_id=order["id"], question="Why is my order delayed?"),
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert frame == snapshot == reply["snapshot"]
+    assert reply["reason"] == reason
+    assert reply["selected_tools"] == ["get_order", "get_delay", "get_timeline"]
+    admin = auth(dict(token=token("delay-check", "admin")))
+    page = http.get("admin/delays", headers=admin).raise_for_status().json()
+    match = [e for e in page["orders"] if e["snapshot"]["id"] == order["id"]]
+    if snapshot["status"] == "DELIVERED":
+        assert not match and snapshot["eta_seconds"] == 0
+    else:
+        (row,) = match
+        assert row["snapshot"] == snapshot and row["timeline"] == reply["timeline"]
+        assert row["reason"] == reason and page["counts"][reason] >= 1
+    if rider:
+        assert snapshot["rider_id"] == rider["id"]
+        stops = (
+            http.get(path(rider) + "/route", headers=auth(rider))
+            .raise_for_status()
+            .json()["stops"]
+        )
+        own = [s for s in stops if s["order_id"] == order["id"]]
+        if snapshot["status"] == "DELIVERED":
+            assert not own
+        else:
+            (stop,) = own
+            assert stop["eta_seconds"] == snapshot["eta_seconds"]
+    else:
+        assert snapshot["rider_id"] is None
+    expiries = [e["at"] for e in reply["timeline"] if e["kind"] == "expired"]
+    assert len(expiries) == int(expired)
+    message = reply["answer"]
+    if expired:
+        assert expiries[0] in message
+        assert ("Earlier" in message) == (reason != "OFFER_TIMEOUT")
+    assert snapshot["stale"] == (reason == "STALE_LOCATION")
+    if snapshot["stale"]:
+        assert snapshot["eta_seconds"] is None
+        if snapshot["location"]:
+            assert snapshot["location"]["seen"] in message
+        else:
+            assert "Last rider update at" not in message
+    if observations is not None:
+        observations.append(
+            dict(
+                status=snapshot["status"],
+                reason=reason,
+                as_of=reply["as_of"],
+                last_update=(snapshot["location"] or {}).get("seen"),
+                expired_at=expiries[0] if expiries else None,
+                eta_seconds=snapshot["eta_seconds"],
+            )
+        )
+    return snapshot
+
+
+def test_delay_after_timeout():
+    p, shop, c, other, (a, b) = fixture(63, 2, 1)
+    ping(b, dict(lat=63.01, lng=12)).raise_for_status()
+    order = ready(c, shop, p)
+    first = wait(a)[0]
+    # Hold the offer lock across a shortened deadline. Prove that A really
+    # was waiting before the deadline, then release it after the cutoff.
+    with psycopg.connect(os.environ["DATABASE_URL"]) as d, ThreadPoolExecutor(1) as ex:
+        with d.transaction():
+            d.execute(
+                """with f as (
+              update offers set deadline=clock_timestamp()+interval '2 seconds'
+              where id=%s returning deadline,o)
+              update jobs set due=f.deadline from f where jobs.o=f.o""",
+                (first["offer_id"],),
+            )
+        with d.transaction():
+            d.execute(
+                "select id from offers where id=%s for update", (first["offer_id"],)
+            )
+            request = ex.submit(accept, a, first)
+            while True:
+                waiting, before = d.execute(
+                    """
+                    select exists(select from pg_stat_activity
+                      where datname=current_database() and pg_backend_pid()=any(pg_blocking_pids(pid))),
+                      deadline>clock_timestamp() from offers where id=%s
+                    """,
+                    (first["offer_id"],),
+                ).fetchone()
+                assert before, "acceptance did not reach the locked offer in time"
+                if waiting:
+                    break
+                time.sleep(0.01)
+            d.execute(
+                "select pg_sleep(greatest(0,extract(epoch from deadline-clock_timestamp()))) from offers where id=%s",
+                (first["offer_id"],),
+            )
+        assert request.result(timeout=5).status_code == 409
+    second = wait(b)[0]
+    assert accept(a, first).status_code == 409
+    check_delay(c, order, "OFFER_TIMEOUT", expired=True)
+    accept(b, second).raise_for_status()
+    assert accept(a, first).status_code == 409
+    move(order, b, "PICKED_UP").raise_for_status()
+    assert check_delay(c, order, "UNKNOWN", expired=True, rider=b)["eta_seconds"] > 0
+    sql(
+        "update positions set seen=now()-interval '61 seconds' where r=%s returning r",
+        b["id"],
+    )
+    url = "orders/" + order["id"]
+    for suffix in ("", "/track"):
+        with http.stream("GET", url + suffix, headers=auth(other)) as denied:
+            assert denied.status_code == 403
+    assert (
+        http.post(
+            "support/ask",
+            headers=auth(other),
+            json=dict(order_id=order["id"], question="Why is it late?"),
+        ).status_code
+        == 403
+    )
+    check_delay(c, order, "STALE_LOCATION", expired=True, rider=b)
+    sql("delete from positions where r=%s returning r", b["id"])
+    check_delay(c, order, "STALE_LOCATION", expired=True, rider=b)
+    seen = ping(b, dict(lat=63.005, lng=12)).raise_for_status().json()["seen"]
+    fresh = check_delay(c, order, "UNKNOWN", expired=True, rider=b)
+    assert fresh["location"]["seen"] == seen and fresh["eta_seconds"] > 0
+    move(order, b, "DELIVERED").raise_for_status()
+    check_delay(c, order, "UNKNOWN", expired=True, rider=b)
+
+
 def test_missing_position_recovers_on_ping():
     p, s, c, _, (r,) = fixture(60)
     o = ready(c, s, p)

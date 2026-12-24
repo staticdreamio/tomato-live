@@ -16,6 +16,12 @@ For a shorter run choose **Standard**. To narrate every step yourself, start wit
 
 The longer practice sessions below remain for the presenter. Use the [evidence](coverage.md) with a timer. Keep credentials and local logs off screen.
 
+### Extra minute for a tracking interruption
+
+On the candidate, select **Pause rider updates** immediately after Rider B is assigned. Reload once to show the tracking stream reconnecting while location updates remain paused. Use the wait to explain how the offer deadline works. Once the ETA disappears, ask **Why is it delayed?**. Point out the latest rider update and the earlier offer expiry. Resume rider updates, ask again, then resume the demo and finish delivery. Compare with the [seven private observations](evidence/fault/timeout.json).
+
+The [lock test](../test_live.py) uses a shortened deadline. It confirms in PostgreSQL that the acceptance is already waiting on the offer lock before the cutoff, then releases the lock after it. The first rider gets 409 and the second wins. The separate [fault trace](evidence/fault/timeout.trace.json) records an actual 30-second timeout. Keep the two examples distinct.
+
 ## Normal run · 15 minutes
 
 |Clock|Action and explanation|

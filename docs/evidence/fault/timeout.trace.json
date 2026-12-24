@@ -1,0 +1,138 @@
+{
+  "rows": [
+    [
+      "f4f19d14a94f481336bad8fd",
+      "PLACED",
+      {},
+      1798101984.384965
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "paid",
+      {},
+      1798101984.424649
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "ACCEPTED",
+      {
+        "previous": "PLACED"
+      },
+      1798101984.42953
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "READY",
+      {
+        "previous": "ACCEPTED"
+      },
+      1798101984.437586
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "offered",
+      {
+        "r": "054921d0009077085c2093be",
+        "free": 1,
+        "slot": 1,
+        "wave": 0,
+        "meters": 0.0,
+        "radius": 3000.0,
+        "offer_id": "229b216f0c9318b82512d0f4",
+        "pressure": 1
+      },
+      1798101984.898429
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "expired",
+      {
+        "r": "054921d0009077085c2093be",
+        "slot": 1,
+        "offer_id": "229b216f0c9318b82512d0f4"
+      },
+      1798102015.397468
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "offered",
+      {
+        "r": "588ce60d1d9339b99704649b",
+        "free": 0,
+        "slot": 1,
+        "wave": 0,
+        "meters": 4007.5211464322683,
+        "radius": 6000.0,
+        "offer_id": "757d537535f76ececa3387ef",
+        "pressure": 1
+      },
+      1798102015.425236
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "assigned",
+      {
+        "r": "588ce60d1d9339b99704649b",
+        "offer_id": "757d537535f76ececa3387ef"
+      },
+      1798102015.504443
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "PICKED_UP",
+      {
+        "previous": "READY"
+      },
+      1798102015.554039
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "DELIVERED",
+      {
+        "offer_id": "757d537535f76ececa3387ef",
+        "previous": "PICKED_UP"
+      },
+      1798102075.889752
+    ]
+  ],
+  "caps": {
+    "054921d0009077085c2093be": 1,
+    "588ce60d1d9339b99704649b": 1
+  },
+  "orders": {
+    "f4f19d14a94f481336bad8fd": [
+      "DELIVERED",
+      "588ce60d1d9339b99704649b"
+    ]
+  },
+  "claims": [
+    [
+      "f4f19d14a94f481336bad8fd",
+      "054921d0009077085c2093be",
+      1,
+      "expired",
+      "229b216f0c9318b82512d0f4"
+    ],
+    [
+      "f4f19d14a94f481336bad8fd",
+      "588ce60d1d9339b99704649b",
+      1,
+      "done",
+      "757d537535f76ececa3387ef"
+    ]
+  ],
+  "receipts": {
+    "events": [
+      "f4f19d14a94f481336bad8fd"
+    ],
+    "flags": [
+      "f4f19d14a94f481336bad8fd"
+    ]
+  },
+  "expected": {
+    "f4f19d14a94f481336bad8fd": "588ce60d1d9339b99704649b"
+  },
+  "expired_deadlines": {
+    "229b216f0c9318b82512d0f4": 1798102014.896708
+  }
+}
