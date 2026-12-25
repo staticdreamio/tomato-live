@@ -35,9 +35,14 @@ def mobile(page):
         page.route("**/offers", lambda route: route.abort("connectionreset"), times=1)
     # Keep support waiting until the real late rejection is visible.
     page.route("**/api/support/ask", lambda route: support.append(route), times=1)
-    expect(page.locator("#expiry")).to_contain_text("409", timeout=45000)
-    expect(page.locator("#status")).to_have_text("Assigned", timeout=8000)
-    assert len(support) == 1 and accepts == [409, 200]
+    # SSE can display the committed assignment before the browser receives
+    # the HTTP response. Observe both signals in either order.
+    with page.expect_response(
+        lambda r: r.url.endswith("/accept") and r.status == 200, timeout=55000
+    ):
+        expect(page.locator("#expiry")).to_contain_text("409", timeout=45000)
+        expect(page.locator("#status")).to_have_text("Assigned", timeout=8000)
+    assert len(support) == 1 and accepts == [409, 200], (len(support), accepts)
     support[0].continue_()
     expect(page.locator("#messages .reply").last).to_contain_text(
         "Rider B", timeout=12000
