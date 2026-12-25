@@ -31,9 +31,40 @@ delay_cues = re.compile(
     re.I,
 )
 
+# Short symptom phrases carry more information than individual tracking words
+# such as "driver" or "ETA". They select evidence, never the cause itself.
+delay_symptoms = re.compile(
+    r"\b(?:delay(?:s|ing)?|stuck|held up|still unassigned|"
+    r"(?:was|were) due (?:at |by )?\d|due .{0,32}ago|"
+    r"(?:eta|arrival (?:time|estimate)|time).{0,32}"
+    r"(?:(?:went|gone) up|increas\w*|slip\w*|later|pushed back|keeps? chang\w*)|"
+    r"(?:driver|rider|courier|order).{0,42}"
+    r"(?:nowhere to be (?:found|seen)|same (?:place|spot|location) for|stationary for)|"
+    r"(?:stopped|not|isn'?t|aren'?t) (?:even )?(?:moving|updating)|"
+    r"(?:hasn'?t|haven'?t|not|never) (?:been )?(?:moved|updated|changed|assigned|picked up)|"
+    r"(?:no one|nobody).{0,24}(?:picked up|collected|assigned)|"
+    r"(?:no|without) (?:location |rider )?updates? (?:for|since))\b",
+    re.I,
+)
+
+
+def misspelled_delay(word):
+    """Allow one substitution or adjacent swap in 'delayed'."""
+    if len(word) != 7 or not word.startswith("de"):
+        return False
+    diff = [i for i, letter in enumerate("delayed") if letter != word[i]]
+    if len(diff) == 1:
+        return True
+    if len(diff) == 2:
+        a, b = diff
+        return b == a + 1 and word[a : b + 1][::-1] == "delayed"[a : b + 1]
+    return False
+
 
 def local_tools(question):
-    features = [word for word in words(question) if word in vocabulary]
+    question = question.replace("’", "'")
+    tokens = words(question)
+    features = [word for word in tokens if word in vocabulary]
 
     def score(label):
         freq = counts[label]
@@ -49,6 +80,8 @@ def local_tools(question):
     )
     if (
         delay_cues.search(question)
+        or delay_symptoms.search(question)
+        or any(misspelled_delay(word) for word in tokens)
         or delay_phrase
         or score("delay") > score("track")
         or set(features).intersection({"late", "delay", "delayed", "overdue"})
@@ -116,12 +149,13 @@ def answer(question, facts):
         except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError):
             calls = []
     requested = calls.copy()
+    local = local_tools(question)
     if not calls:
-        calls = local_tools(question)
+        calls = local
         if os.getenv("MODEL_ENABLED") != "1":
             mode = "local"
     executed = ["get_order"]
-    if {"get_delay", "get_timeline"}.intersection(calls + local_tools(question)):
+    if {"get_delay", "get_timeline"}.intersection(calls + local):
         executed.extend(["get_delay", "get_timeline"])
     results = {name: tools[name]() for name in executed}
     diagnostics = dict(
