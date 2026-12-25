@@ -1,3 +1,29 @@
+# Startup readiness and evaluator setup | 25 December 2026
+
+[Release and rollback steps](release-checks.md) · [API reference](https://tomato-live-studio.onrender.com/docs) · [Integration runs](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml)
+
+The 24 December release, 35de53c, passed all 14 live operations, the standard and timeout browser journeys and all three bonus checks. Its paid order fingerprint survived deployment. After 16 minutes without test traffic the first connection failed. The second probe was healthy at 34.94 seconds. The verifier now preserves that distinction on every run.
+
+|Phase|Check|Observed result|
+|---|---|---|
+|0 · Baseline|Run the new readiness tests and the OpenAPI example assertion against 35de53c.|The initial 22 checks failed. The CLI lacked a health-only option and the request schema lacked an explicit example. Swagger suggested 500 of each actor type.|
+|1 · Readiness|[verify_live.py](../verify_live.py) and [test_verify_live.py](../test_verify_live.py) cover startup errors, invalid worker counters, redirects, credentials and write isolation.|22 tests passed with the final test for a missing payment secret. In the simulated 502 recovery case the first read took 0.25 s and readiness took 4.5 s. Three failed reads stopped before writes.|
+|2 · Evaluator setup|[api.py](../api.py) supplies a four-actor request. test_openapi_contract checks the exact payload against the README example.|Local Chrome showed two riders, one restaurant and one customer at 375, 768 and 1,440 px. Expanding all 14 operations at each width showed no horizontal overflow or page error.|
+|3 · Regression|Fresh PostgreSQL 17.6 databases on Windows with Python 3.13.2, one worker with local limits and two workers with SQL limits.|124 tests passed in each profile, 106.80 s and 108.75 s respectively. Both history audits finished with zero remaining reservations.|
+|4 · Release check|Run the read-only probe against the previous Studio build, then use the procedure in the release guide for the candidate.|The previous build returned HTTP 200 on its first health request in 17.609 s. This one observation cannot predict future availability.|
+
+To reproduce with the [local setup](../README.md#run-the-command-line-demo), use the following PowerShell commands.
+
+~~~powershell
+python -m pytest -q test_verify_live.py
+python local.py -m pytest -q
+$env:TEST_PROFILE = "studio"
+python local.py -m pytest -q
+Remove-Item Env:TEST_PROFILE
+$env:BASE_URL = "https://tomato-live-studio.onrender.com"
+python verify_live.py --health-only
+~~~
+
 # Current delays and earlier timeouts | 24 December 2026
 
 [Fault observations](evidence/fault/timeout.json) · [Replay trace](evidence/fault/timeout.trace.json) · [Workload timings](evidence/client-2026-12-24.json) · [Demo steps](walkthrough.md#extra-minute-for-a-tracking-interruption) · [CI](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml)

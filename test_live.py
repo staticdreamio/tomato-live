@@ -1251,6 +1251,14 @@ def test_openapi_contract():
     schema = http.get(origin + "/openapi.json").raise_for_status().json()
     from verify_live import EXPECTED
 
+    actors = schema["paths"]["/api/eval/actors"]["post"]["requestBody"]
+    assert actors["content"]["application/json"]["example"] == {
+        "riders": 2,
+        "restaurants": 1,
+        "customers": 1,
+        "near": {"lat": 19.076, "lng": 72.8777},
+        "rider_capacity": 2,
+    }
     for verb, url in EXPECTED:
         op = schema["paths"][url][verb.lower()]
         content = op["responses"]["200"]["content"]

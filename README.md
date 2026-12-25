@@ -13,7 +13,7 @@ Tomato Live follows a delivery from checkout to drop-off. The browser runs a rea
 
 In **Order support**, try “What is slowing down my order?” and expand **View evidence** to see the tools and server time. A resolved expiry is historical. An unknown reason means there is no current verified cause.
 
-**Test a missing rider update on this branch.** After Rider B takes over, select **Pause rider updates**. The delivery pauses but the tracking stream stays connected. After 60 seconds without a location update, the ETA disappears. Ask **Why is it delayed?** and compare the last known rider update with the earlier expiry. Select **Resume rider updates** to get a new ETA, then **Resume demo**. See the [recorded example](docs/evidence/fault/timeout.json) for a run with a worker restart.
+**Test a missing rider update.** After Rider B takes over, select **Pause rider updates**. The delivery pauses but the tracking stream stays connected. After 60 seconds without a location update, the ETA disappears. Ask **Why is it delayed?** and compare the last known rider update with the earlier expiry. Select **Resume rider updates** to get a new ETA, then **Resume demo**. See the [recorded example](docs/evidence/fault/timeout.json) for a run with a worker restart.
 
 See the [verification tracker](docs/coverage.md) for current results and [release checks](docs/release-checks.md) for the rollback procedure. The free Render service may need time to wake. The release branch is [codex/live-studio](https://github.com/staticdreamio/tomato-live/tree/codex/live-studio). The API and worker share one instance and use a separate persistent PostgreSQL schema. The browser stores short-lived synthetic actor credentials in the tab. Use only sample data. Support uses a free local classifier and reads the authorized order, delay and timeline.
 
@@ -72,7 +72,16 @@ The launcher creates a fresh database per run, starts two workers and Uvicorn on
 
 The Dockerfile's preview stage launches the API and worker together on PORT. For persistent storage, provide DATABASE_URL pointing to a PostgreSQL service with cube and earthdistance. Alternatively, setting DISPOSABLE_PREVIEW=1 without DATABASE_URL starts a private socket-only PostgreSQL instance inside the container. This preview loses state on instance replacement or spin-down. Use synthetic test data only. Render's free tier can sleep after inactivity, so allow for cold starts. Set JWT_SECRET, WEBHOOK_SECRET and ENABLE_EVAL on the host. Never put actual secrets into source control.
 
-To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment and run `python demo.py`. Set ADMIN_TOKEN for authenticated checks of both admin endpoints. The demo checks the documentation, health, payment replay, every customer and rider operation, a live SSE location update and both support questions. Run `python verify_live.py` with these settings to enforce complete OpenAPI coverage against an HTTPS origin you control. The active workflow is [.github/workflows/integration.yml](.github/workflows/integration.yml).
+To check the public worker without credentials or test orders, install the dependencies above and run this in PowerShell.
+
+~~~powershell
+$env:BASE_URL = "https://tomato-live-studio.onrender.com"
+python verify_live.py --health-only
+~~~
+
+The JSON report keeps the first response and its duration even when a later request succeeds. A nonzero exit means the worker never passed the check. The [release guide](docs/release-checks.md) explains each field and the retry policy.
+
+For the full check on a deployment you control, supply the matching WEBHOOK_SECRET and a short-lived ADMIN_TOKEN privately. Run `python verify_live.py` for the API contracts, signed mock payment, SSE, operator views and support. Run `python demo.py timeout` for reassignment. Both create synthetic orders. See [continuous integration](.github/workflows/integration.yml).
 
 ## Persistent deployment
 
@@ -83,6 +92,8 @@ To verify a deployment set BASE_URL and WEBHOOK_SECRET in your local environment
 5. Set BASE_URL to your live origin and repeat demo.py, test /docs and SSE incognito, check worker logs and keep load tests on disposable local infrastructure. Keep the link up through 31 January 2027. Never publish .env or local logs.
 
 ## Evaluator quick start
+
+In [Swagger](https://tomato-live-studio.onrender.com/docs), expand **POST /api/eval/actors**. Its example matches the request below and creates four synthetic identities. The documented maximum counts are for larger tests on a private server.
 
 ```sh
 curl -s http://localhost:8765/api/eval/actors -H 'Content-Type: application/json' -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":19.076,"lng":72.8777},"rider_capacity":2}'

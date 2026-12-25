@@ -289,7 +289,23 @@ class Actors(BaseModel, extra="forbid", strict=True):
     isolated: bool = False
 
 
-@app.post("/api/eval/actors", response_model=out.ActorGroup)
+# Swagger otherwise uses each count's maximum, provisioning 1,500 actors.
+ACTOR_EXAMPLE = {
+    "riders": 2,
+    "restaurants": 1,
+    "customers": 1,
+    "near": {"lat": 19.076, "lng": 72.8777},
+    "rider_capacity": 2,
+}
+
+
+@app.post(
+    "/api/eval/actors",
+    response_model=out.ActorGroup,
+    openapi_extra={
+        "requestBody": {"content": {"application/json": {"example": ACTOR_EXAMPLE}}}
+    },
+)
 def actors(x: Actors, request: Request):
     check(os.getenv("ENABLE_EVAL") == "1", 404, "Disabled")
     throttle("eval:" + request.client.host, 60)

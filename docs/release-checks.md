@@ -1,5 +1,33 @@
 # Tomato Live | Release checks
 
+## 25 December · Check availability before creating orders
+
+Use the [public app](https://tomato-live-studio.onrender.com/) for a presentation. Free hosting may take time to wake. For a read-only check, install the [README dependencies](../README.md#run-the-command-line-demo) and run the following in PowerShell.
+
+~~~powershell
+$env:BASE_URL = "https://tomato-live-studio.onrender.com"
+python verify_live.py --health-only
+~~~
+
+The first request is an anonymous `GET /health`. The verifier accepts HTTP 200 with a JSON boolean `worker` set to true and integer `failed_jobs` equal to zero. It follows no redirects. It allows three attempts total, with a four-second pause between attempts and a 45-second HTTPX timeout per network operation. Only a network error, timeout or a 502, 503 or 504 without a JSON object permits another attempt. A structured worker error, a quota response or a bad success body stops the check.
+
+|JSON field|Meaning|
+|---|---|
+|utc|UTC probe start time|
+|first|Initial status or network exception class, request duration in seconds and available worker counters|
+|requests|Each attempt in order. Response bodies, addresses and tokens are excluded.|
+|retries|Extra health reads after the first request|
+|elapsed_seconds|Total probe duration, including pauses, on success or failure|
+|ready_seconds|Time until verified readiness, or null on failure|
+
+Record a recovered first failure separately. During the 24 December release of 35de53c, an independent probe after 16 minutes without test requests saw a connection failure followed by a healthy response at 34.94 seconds. That observation alone cannot identify the source of the connection failure.
+
+The full verifier runs this same preflight before provisioning actors. A failed preflight exits with a nonzero status before any write. The startup loop never retries a write. The later explicit checkout and webhook replay tests exercise duplicate handling on purpose. Keep the [scheduled monitor](../.github/workflows/studio-health.yml) independent of local checks.
+
+### Rollback for the 25 December release
+
+The previous verified Studio commit is [35de53c](https://github.com/staticdreamio/tomato-live/commit/35de53c4c24a82eecada5422881ff93455198715). This release requires no schema or environment changes. If a persistent regression is specific to the new revision, deploy that previous commit on **tomato-live-studio** only. Keep its database, secrets and URL intact. Leave the original and fallback services alone. Verify health, one previously paid delivery, the full API and the timeout demo using the restored revision. For a database fault or an exhausted job, use the [recovery runbook](../ARCHITECTURE.md#recovery-runbook).
+
 ## 22 December · Dispatch and tracking
 
 See the [current verification tracker](coverage.md), [latest integration runs](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) and [replayable measurement](evidence/studio-2026-12-22.json). The previous working Studio revision is [93762fc](https://github.com/staticdreamio/tomato-live/commit/93762fc12d62b1002ae46b5bad2b81f7abb2274f). This update needs no migration or configuration change.
@@ -99,4 +127,4 @@ The original deployment follows main. The earlier candidate follows codex/releas
 
 Review [the scheduled health check](../.github/workflows/studio-health.yml) for failures. It probes the public worker and retries once. The database also records the latest completed probe in tomato_ops.studio_status. A failed Actions run is visible in GitHub. Personal notification settings determine who receives alerts. Free hosting can sleep and the scheduler may run late.
 
-If the reference update fails, select the studio alone and redeploy **42b87f754711a5a3df78eca2748e9e13cc2b0acf**. The earlier fallback before the Checks view is 0d205eeb6fe9b7cc5e2fc522c99c815a46a62208. This change adds no application migration. Leave the schema, credentials and other services unchanged. Use that revision's verifier after rollback. Confirm health, a previously delivered order, signed payment and tracking. For a persistent failure follow the [recovery runbook](../ARCHITECTURE.md#recovery-runbook).
+The 21 December baseline used 42b87f7 for the API reference and 0d205ee before the Checks view. The current rollback target is listed at the top of this guide.

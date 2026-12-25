@@ -1,10 +1,13 @@
 """Check every documented operation on a deployment you own."""
 
+import argparse
+import json
 import os
 import re
 import time
 import uuid
-from urllib.parse import urlparse
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -90,19 +93,79 @@ def check_evaluator(client, local):
     )
 
 
-def main(local=False):
-    target = urlparse(URL)
+def readiness(client):
+    """Retry only the anonymous health read. Preserve the initial outcome."""
+    started = time.monotonic()
+    utc = datetime.now(timezone.utc).isoformat()
+    requests = []
+    ready = False
+    for attempt in range(3):
+        if attempt:
+            time.sleep(4)
+        sent = time.monotonic()
+        try:
+            response = client.get("/health", timeout=45, follow_redirects=False)
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            result = {"status": type(exc).__name__}
+            retry = True
+        else:
+            status = response.status_code
+            result = {"status": status}
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            # An application error is evidence of a fault, even on HTTP 503.
+            retry = status in (502, 503, 504) and not isinstance(body, dict)
+            if isinstance(body, dict):
+                failed = body.get("failed_jobs")
+                result["worker"] = body.get("worker") is True
+                result["failed_jobs"] = failed if type(failed) is int else None
+                ready = (
+                    status == 200 and result["worker"] and result["failed_jobs"] == 0
+                )
+        result["seconds"] = round(time.monotonic() - sent, 4)
+        requests.append(result)
+        if not retry:
+            break
+
+    elapsed = round(time.monotonic() - started, 4)
+    return {
+        "utc": utc,
+        "first": requests[0],
+        "requests": requests,
+        "retries": len(requests) - 1,
+        "elapsed_seconds": elapsed,
+        "ready_seconds": elapsed if ready else None,
+    }
+
+
+def main(local=False, *, health_only=False):
+    target = urlsplit(URL)
+    loopback = (
+        local
+        and target.scheme == "http"
+        and target.hostname == "127.0.0.1"
+        and os.getenv("TOMATO_ISOLATED") == "1"
+    )
     if (
-        target.scheme != "https"
-        and not (
-            local
-            and target.hostname == "127.0.0.1"
-            and os.getenv("TOMATO_ISOLATED") == "1"
-        )
+        (target.scheme != "https" and not loopback)
         or target.hostname is None
+        or target.username is not None
+        or target.query
+        or target.fragment
         or target.path not in ("", "/")
     ):
         raise ValueError("Set BASE_URL to the authorized HTTPS deployment origin")
+    with httpx.Client(base_url=URL) as client:
+        report = readiness(client)
+    print(json.dumps(report), flush=True)
+    if report["ready_seconds"] is None:
+        raise SystemExit("Worker not ready. Stopping before any writes.")
+    if health_only:
+        return
+    if not os.getenv("WEBHOOK_SECRET"):
+        raise SystemExit("Set WEBHOOK_SECRET before running the full check.")
     if not os.getenv("ADMIN_TOKEN"):
         os.environ["ADMIN_TOKEN"] = jwt.encode(
             {"role": "admin", "sub": "smoke-check", "exp": int(time.time()) + 300},
@@ -110,7 +173,7 @@ def main(local=False):
             algorithm="HS256",
         )
     with httpx.Client(base_url=URL, timeout=120) as client:
-        root = client.get("/", follow_redirects=True)
+        root = client.get("/")
         assert root.is_success and root.url.path == "/" and "Tomato Live" in root.text
         for name in (
             "app.js",
@@ -191,4 +254,11 @@ def main(local=False):
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--health-only",
+        action="store_true",
+        help="Report startup readiness without credentials or writes",
+    )
+    args = parser.parse_args()
+    main(local=os.getenv("TOMATO_ISOLATED") == "1", health_only=args.health_only)
