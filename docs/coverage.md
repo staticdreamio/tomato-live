@@ -1,3 +1,9 @@
+# Browser connection recovery | 25 December 2026
+
+On [7b040c4](https://github.com/staticdreamio/tomato-live/commit/7b040c4130931f391cf6a46faf3cb155005e665b), returning an HTML startup page for the first health request left Chrome showing **Reconnecting** at the seven-second test deadline. This reproduces a failure mode without identifying the cause of any particular live interruption.
+
+On a private Studio instance, [the browser test](../ci/connection.py) reached **System online** with the run button enabled in all eight cases. It recorded zero writes. Cases cover HTML, a missing browser timeout helper, a connection reset, a failed job, a manual retry, a rate limit, a stalled request and three consecutive 503 responses. The worker case also checks both order controls remain disabled and the recovery message fits a 360 px screen. The [API suite](../test_live.py) passed 209 tests, including the uncached health response.
+
 # Support and mobile recovery | 25 December 2026
 
 The baseline was [660bd61](https://github.com/staticdreamio/tomato-live/commit/660bd6146a21a9e39bf0ecd28ca1d1a39d359c08). All fault injection ran on loopback using disposable orders. No schema, evaluator route or payment signature changed.

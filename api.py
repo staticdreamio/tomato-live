@@ -154,6 +154,9 @@ async def trace(req, call_next):
         logging.error("request_id=%s exception=%s", req.state.id, type(exc).__name__)
         res = error(req, 500, "Internal error")
     res.headers["X-Request-ID"] = req.state.id
+    if req.url.path == "/health":
+        # A cached startup error can strand a tab after the worker recovers.
+        res.headers["Cache-Control"] = "no-store"
     return res
 
 

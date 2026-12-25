@@ -6,8 +6,8 @@
   <title>Tomato Live · Delivery simulator</title>
   <link rel="icon" href="/static/assets/tomato.svg">
   <link rel="preload" href="/static/assets/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js" type="module"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <script src="/static/app.js?v=2" type="module"></script>
 </head>
 <body>
   <header class="bar">
@@ -40,7 +40,10 @@
       <button class="button primary" id="run-checks" hidden><i data-icon="play"></i><span>Run dispatch checks</span></button>
     </section>
     <div class="error" id="error" role="alert" hidden></div>
-    <div id="recovery" role="status" hidden></div>
+    <div id="recovery" hidden>
+      <span id="recovery-message" role="status"></span>
+      <button id="retry-health" type="button" hidden>Retry now</button>
+    </div>
     <div class="layout" id="demo">
       <section class="map card" aria-label="Schematic delivery map of Bandra">
         <div class="geography" id="geography">

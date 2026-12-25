@@ -1247,6 +1247,13 @@ def test_reference_assets():
     assert http.get(origin + "/redoc").is_success
 
 
+def test_uncached_health():
+    result = http.get(origin + "/health")
+    assert result.status_code == 200
+    assert result.headers.get("cache-control") == "no-store"
+    assert result.json() == {"worker": True, "failed_jobs": 0}
+
+
 def test_openapi_contract():
     schema = http.get(origin + "/openapi.json").raise_for_status().json()
     from verify_live import EXPECTED

@@ -25,14 +25,15 @@ let auto=false, busy=false, nextAt=0, polling=false, asking=false, refreshing=fa
 let connected=false, stream=null, timeOffset=0, awaitingRejection=false, unavailable=false;
 let heartbeat;
 let online=navigator.onLine, checkingOffers=false, serviceReady=false;
+let healthMessage='', healthTimer, probe, failures=0, retryAt=0;
 const transient=error=>error instanceof TypeError || error.name==='TimeoutError' ||
   [502,503,504].includes(error.status);
 function connectionNote(){
-  const text=!online?'Offline. The server clock keeps running. Reconnecting when your network returns.':
-    checkingOffers?'Checking for a new rider offer after a connection interruption…':
-    !serviceReady?'Waiting for the service to become ready. Checking again automatically…':'';
+  const text=healthMessage||(!online?'Offline. The server clock keeps running.':
+    checkingOffers?'Checking for a new rider offer after a connection interruption…':'');
   $('recovery').hidden=!text;
-  if($('recovery').textContent!==text)$('recovery').textContent=text;
+  $('retry-health').hidden=(!healthMessage&&online)||Date.now()<retryAt;
+  if($('recovery-message').textContent!==text)$('recovery-message').textContent=text;
 }
 const store=()=>{try {sessionStorage.setItem(storageKey, JSON.stringify(state));} catch {/* Storage may be disabled. */}};
 const customer = () => state.group?.customers[0];
@@ -60,14 +61,26 @@ function fail(error) {
 }
 
 async function request(path, actor, body, headers={}, check=false) {
-  const startup=path==='/health'||path.startsWith('/demo/session');
+  const startup=path.startsWith('/demo/session');
   if (actor) headers.Authorization='Bearer '+actor.token;
   if (body!=null) headers['Content-Type']='application/json';
-  const response=await fetch(path,{
-    method:body===undefined?'GET':'POST', headers, signal:AbortSignal.timeout(startup?90000:path.endsWith('/offers')?5000:16000),
-    body:body==null?undefined:JSON.stringify(body)
-  });
-  const result=await response.json().catch(()=>({}));
+  // AbortSignal.timeout isn't present in some embedded browsers.
+  const ctrl=new AbortController();
+  const timeout=setTimeout(()=>ctrl.abort(),startup?90000:path.endsWith('/offers')?5000:16000);
+  let response,result;
+  try{
+    response=await fetch(path,{
+      method:body===undefined?'GET':'POST', headers, signal:ctrl.signal,
+      body:body==null?undefined:JSON.stringify(body)
+    });
+    result=await response.json().catch(error=>{
+      if(ctrl.signal.aborted||response.ok)throw error;
+      return {};
+    });
+  }catch(error){
+    if(ctrl.signal.aborted)throw new DOMException('Request timed out','TimeoutError');
+    throw error;
+  }finally{clearTimeout(timeout)}
   if(!response.ok){
     const text=response.status===429 ?
       'Limit reached. Try again in '+response.headers.get('Retry-After')+' seconds.' :
@@ -83,27 +96,69 @@ async function request(path, actor, body, headers={}, check=false) {
   return result;
 }
 connectChecks((path,actor,body,headers)=>request(path,actor,body,headers,true));
-let checkingHealth=false;
-let healthRetry, retries=0;
-async function health(){
-  if(checkingHealth||!online)return;
-  clearTimeout(healthRetry);
-  checkingHealth=true;
-  const wake=setTimeout(()=>{$('connection').textContent='Waking up…'},5000);
-  let ok=false, retry=false;
-  try {
-    const status=await request('/health');
-    ok=status.worker===true&&status.failed_jobs===0;
-  } catch(error){retry=transient(error)}
-  clearTimeout(wake);
-  checkingHealth=false;
-  serviceReady=ok&&online;
-  if(ok)retries=0;
-  else if(retry&&retries<2)healthRetry=setTimeout(health,2000*(++retries));
-  $('connection').textContent=!online?'Offline':ok?'System online':'Reconnecting';
-  $('connection').className='connection '+(ok?'online':'offline');
-  connectionNote();render();
+function showConnection(label,message='',ready=false){
+  $('connection').textContent=label;
+  $('connection').className='connection'+(ready?' online':message?' offline':'');
+  healthMessage=message;
+  connectionNote();
 }
+
+// Only this anonymous read is retried. A manual check supersedes a hung read,
+// and the old response may never change the state of a newer probe.
+async function health(force=false){
+  if(probe&&!force)return;
+  clearTimeout(healthTimer);
+  if(Date.now()<retryAt){
+    healthTimer=setTimeout(health,retryAt-Date.now());
+    return;
+  }
+  probe?.abort();
+  const current=probe=new AbortController();
+  if(!serviceReady)showConnection('Checking…');
+  const wake=setTimeout(()=>{
+    if(current===probe)showConnection('Waking up…','The service is taking a little longer to respond.');
+  },3500);
+  const timeout=setTimeout(()=>current.abort(),12000);
+  let ready=false, message='Cannot reach the delivery service.', retryAfter=0;
+  try{
+    const response=await fetch('/health',{
+      cache:'no-store',headers:{Accept:'application/json'},signal:current.signal
+    });
+    const status=await response.json().catch(error=>{
+      if(current.signal.aborted)throw error;
+      return null;
+    });
+    ready=response.status===200&&status?.worker===true&&status?.failed_jobs===0;
+    if(response.status===429){
+      retryAfter=Math.ceil(Number(response.headers.get('Retry-After')))||30;
+      message='The service is limiting requests.';
+    }else if(status?.worker===false||status?.failed_jobs>0||status?.error?.message==='Worker unhealthy'){
+      message='The delivery worker is not ready.';
+    }else if(status?.error?.message==='Database unavailable'){
+      message='The order database is temporarily unavailable.';
+    }else if(!ready){
+      message=response.ok?'The service did not return a valid health check.':
+        'The service is temporarily unavailable (HTTP '+response.status+').';
+    }
+  }catch{
+    if(current.signal.aborted)message='The service did not respond in time.';
+  }finally{clearTimeout(wake);clearTimeout(timeout)}
+  if(probe!==current)return;
+  probe=null;
+  serviceReady=ready;
+  let delay=30;
+  if(ready){
+    failures=0;online=true;
+    showConnection('System online','',true);
+  }else{
+    delay=Math.max(retryAfter,Math.min(30,2**Math.min(++failures,5)));
+    if(retryAfter>0)retryAt=Date.now()+retryAfter*1000;
+    showConnection(online?'Not ready':'Offline',message+' Checking again in '+delay+' s.');
+  }
+  healthTimer=setTimeout(health,delay*1000);
+  render();
+}
+$('retry-health').onclick=()=>health(true);
 
 function openModal(title, html){
   $('modal-title').textContent=title;
@@ -812,19 +867,18 @@ setInterval(()=>{
 },250);
 setInterval(poll,850);
 setInterval(pingAll,5000);
-setInterval(health,30000);
 window.addEventListener('offline',()=>{
-  online=false;
-  connected=false;
-  $('connection').textContent='Offline';
-  $('connection').className='connection offline';
-  connectionNote();render();
+  online=false;serviceReady=false;connected=false;
+  probe?.abort();probe=null;
+  clearTimeout(healthTimer);
+  showConnection('Offline','Check your connection. The server clock keeps running.');
+  healthTimer=setTimeout(health,5000);
+  render();
 });
-async function resync(){
-  if(!navigator.onLine)return;
-  online=true;
+async function resync(force=false){
+  if(navigator.onLine)online=true;
   const run=state;
-  health();
+  health(force);
   if(!run.order||terminal()||busy||unavailable)return;
   try{
     await snapshot();
@@ -833,8 +887,8 @@ async function resync(){
     poll();refreshLog();
   }catch(error){if(run===state&&!transient(error))fail(error)}
 }
-window.addEventListener('online',resync);
-window.addEventListener('pageshow',event=>{if(event.persisted)resync()});
+window.addEventListener('online',()=>resync(true));
+window.addEventListener('pageshow',event=>{if(event.persisted)resync(true)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resync()});
 setInterval(()=>{
   const run=state;

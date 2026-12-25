@@ -13,7 +13,9 @@ Tomato Live follows a delivery from checkout to drop-off. The browser runs a rea
 
 In **Order support**, try “What is delaying my order?” or “The ETA went up again. What's going on?” and expand **View evidence** to see the tools and server time. A resolved expiry is historical. An unknown reason means there is no current verified cause.
 
-**If the connection drops**, wait for **System online**. Reopening the tab from the background checks the current order and pending offers. If the demo pauses during payment, check the order status before resuming. A confirmed payment appears as **Paid**. The server clock continues while the tab is offline.
+**If the connection drops**, keep the tab open. The app checks again automatically. Choose **Retry now** to check sooner without repeating checkout or payment. Wait for **System online** to resume. If the service asks you to wait, the retry button stays hidden during that pause.
+
+Returning to the tab checks the current order and pending offers. If the demo pauses during payment, check the order status before resuming. A confirmed payment appears as **Paid**. The server clock continues while the tab is offline.
 
 **Test a missing rider update.** After Rider B takes over, select **Pause rider updates**. The delivery pauses but the tracking stream stays connected. After 60 seconds without a location update, the ETA disappears. Ask **Why is it delayed?** and compare the last known rider update with the earlier expiry. Select **Resume rider updates** to get a new ETA, then **Resume demo**. See the [recorded example](docs/evidence/fault/timeout.json) for a run with a worker restart.
 

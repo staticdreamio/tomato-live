@@ -1,5 +1,11 @@
 # Tomato Live | Release checks
 
+## 25 December · Browser connection recovery
+
+Open Studio and confirm **System online** and an enabled **Run live demo** on a fresh tab. The browser checks `/health` without caching. A slow first check shows **Waking up…** after 3.5 seconds. **Retry now** cancels the outstanding check and starts a fresh read. Each read times out after 12 seconds. After failures the browser waits 2, 4, 8, 16 and then 30 seconds between attempts, respecting longer server delays. A healthy response restores the normal 30-second interval.
+
+Run `python local.py ci/connection.py` with Playwright and Chromium installed to exercise failures on loopback. On a persistent worker or database warning, follow the [recovery runbook](../ARCHITECTURE.md#recovery-runbook). For a browser regression, the prior Studio revision is `7b040c4130931f391cf6a46faf3cb155005e665b`. Keep the existing schema, environment and other services intact.
+
 ## 25 December · Check availability before creating orders
 
 Use the [public app](https://tomato-live-studio.onrender.com/) for a presentation. Free hosting may take time to wake. For a read-only check, install the [README dependencies](../README.md#run-the-command-line-demo) and run the following in PowerShell.
