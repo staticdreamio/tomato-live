@@ -1,3 +1,32 @@
+# Support and mobile recovery | 25 December 2026
+
+The baseline was [660bd61](https://github.com/staticdreamio/tomato-live/commit/660bd6146a21a9e39bf0ecd28ca1d1a39d359c08). All fault injection ran on loopback using disposable orders. No schema, evaluator route or payment signature changed.
+
+|Priority and scope|Test and evidence|Result and limits|
+|---|---|---|
+|P0 · M7 support|[support.py](../support.py) and [84 fixed questions](../test_support_routing.py) compare exact text, selected tools and reason against an expired offer.|The original implementation passed 59/84. The first 60 improved from 43 to 60. A second set exposed four more missed delay descriptions. All 84 passed after both corrections. These regression examples were used in development. Accuracy on unseen messages remains unmeasured.|
+|P0 · M4 and M5 mobile handoff|[Mobile check](../ci/resilience.py) drops an offer lookup and holds back support until assignment. The first run stopped at Offered instead of reaching Assigned.|With independent reads and a nonblocking support request, Chrome showed A's 409 and B's acceptance while the support request was still outstanding. Exactly one payment and two acceptance requests were observed. This demonstrates a failure mechanism. The earlier public timeout did not include a request trace.|
+|P0 · M2 and M6 payment|The same check drops the successful payment response and toggles offline mode. It also simulates a first health response of 503.|The page confirmed Paid from the server and resumed through delivery with one payment request. With A’s entire offer hidden, authenticated event history supplied the expired offer ID. A returned 409, B accepted and the final two-order audit found two winners and zero outstanding claims. The health retry cannot repair a platform outage before the HTML is served.|
+|P1 · Dispatch visibility|[Browser test](../ci/browser.py) opens Activity on desktop and mobile. [app.js](../web/app.js) derives statistics from server events scoped to the demo order.|Standard checkout, timeout, fresh and stale ETA, support, delivery and three bonus checks passed locally. The elapsed time shown in Activity is a single-order measurement.|
+|P0 · Regression|Full suites on local Windows, Python 3.13 and PostgreSQL 17.6. Each database starts empty.|208 passed with one worker in 111.46 s and two workers in 116.36 s. The audit found no retained reservations. These suites include deliberate locks, stale data and broken jobs. Use simulator traces to evaluate latency.|
+
+Run these commands from a clean environment with [the project dependencies](../README.md), PostgreSQL and Chrome. The JSON benchmark exercises only local routing. Browser failures are injected only on a private service.
+
+~~~powershell
+python test_support_routing.py
+python -m pytest -q test_support.py test_support_routing.py
+python local.py -m pytest -q
+$env:TEST_PROFILE = "studio"
+python local.py -m pytest -q
+python -m pip install playwright==1.55.0
+$env:BROWSER_CHANNEL = "chrome"
+python local.py ci/browser.py
+Remove-Item Env:TEST_PROFILE
+python local.py ci/resilience.py
+~~~
+
+Use [the release guide](release-checks.md) for availability and rollback. The [integration runs](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml) check the public branch against an isolated Compose stack.
+
 # Startup readiness and evaluator setup | 25 December 2026
 
 [Release and rollback steps](release-checks.md) · [API reference](https://tomato-live-studio.onrender.com/docs) · [Integration runs](https://github.com/staticdreamio/tomato-live/actions/workflows/integration.yml)

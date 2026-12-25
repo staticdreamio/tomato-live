@@ -24,7 +24,13 @@ Record a recovered first failure separately. During the 24 December release of 3
 
 The full verifier runs this same preflight before provisioning actors. A failed preflight exits with a nonzero status before any write. The startup loop never retries a write. The later explicit checkout and webhook replay tests exercise duplicate handling on purpose. Keep the [scheduled monitor](../.github/workflows/studio-health.yml) independent of local checks.
 
-### Rollback for the 25 December release
+### Rollback for the mobile recovery and support update
+
+The verified baseline is [660bd61](https://github.com/staticdreamio/tomato-live/commit/660bd6146a21a9e39bf0ecd28ca1d1a39d359c08). Redeploy that exact commit on **tomato-live-studio** if the new release regresses. Preserve the URL, database and environment. No schema migration is involved. Recheck health, a previous paid delivery, the live contract and the timeout scenario. Leave the other services untouched.
+
+Use the existing scheduled availability check to inspect the response code and duration of each probe. A second-attempt recovery records a warning. This helps distinguish a slow first request from a persistent failure. It cannot prevent a hosting delay before the HTML loads.
+
+### Earlier rollback for the readiness update
 
 The previous verified Studio commit is [35de53c](https://github.com/staticdreamio/tomato-live/commit/35de53c4c24a82eecada5422881ff93455198715). This release requires no schema or environment changes. If a persistent regression is specific to the new revision, deploy that previous commit on **tomato-live-studio** only. Keep its database, secrets and URL intact. Leave the original and fallback services alone. Verify health, one previously paid delivery, the full API and the timeout demo using the restored revision. For a database fault or an exhausted job, use the [recovery runbook](../ARCHITECTURE.md#recovery-runbook).
 

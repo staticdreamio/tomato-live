@@ -126,9 +126,17 @@ def run(browser, name, width, height, scenario):
     events = page.locator("#events")
     expect(events).to_contain_text("Delivered")
     expect(events).to_contain_text("Mock payment confirmed")
+    summary = page.locator("#dispatch-summary")
+    expect(summary).to_contain_text("Ready to first offer")
+    expect(summary).to_contain_text(
+        "Rider B accepted" if scenario == "timeout" else "Rider A accepted"
+    )
     if scenario == "timeout":
         expect(events).to_contain_text("Offer expired")
         expect(events).to_contain_text("Rider B")
+        expect(summary).to_contain_text("HTTP 409")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    page.screenshot(path=SHOTS / f"{name}-activity.png", full_page=True)
     expect(page.locator("#error")).to_be_hidden()
     page.locator("nav [data-view=checks]").click()
     expect(page.locator("#run-checks")).to_be_visible()

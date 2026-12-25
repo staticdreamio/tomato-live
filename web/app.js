@@ -24,6 +24,16 @@ let state=restore();
 let auto=false, busy=false, nextAt=0, polling=false, asking=false, refreshing=false;
 let connected=false, stream=null, timeOffset=0, awaitingRejection=false, unavailable=false;
 let heartbeat;
+let online=navigator.onLine, checkingOffers=false, serviceReady=false;
+const transient=error=>error instanceof TypeError || error.name==='TimeoutError' ||
+  [502,503,504].includes(error.status);
+function connectionNote(){
+  const text=!online?'Offline. The server clock keeps running. Reconnecting when your network returns.':
+    checkingOffers?'Checking for a new rider offer after a connection interruption…':
+    !serviceReady?'Waiting for the service to become ready. Checking again automatically…':'';
+  $('recovery').hidden=!text;
+  if($('recovery').textContent!==text)$('recovery').textContent=text;
+}
 const store=()=>{try {sessionStorage.setItem(storageKey, JSON.stringify(state));} catch {/* Storage may be disabled. */}};
 const customer = () => state.group?.customers[0];
 const riderIndex = () => state.group?.riders.findIndex(a=>a.id===state.order?.rider_id) ?? -1;
@@ -54,7 +64,7 @@ async function request(path, actor, body, headers={}, check=false) {
   if (actor) headers.Authorization='Bearer '+actor.token;
   if (body!=null) headers['Content-Type']='application/json';
   const response=await fetch(path,{
-    method:body===undefined?'GET':'POST', headers, signal:AbortSignal.timeout(startup?90000:16000),
+    method:body===undefined?'GET':'POST', headers, signal:AbortSignal.timeout(startup?90000:path.endsWith('/offers')?5000:16000),
     body:body==null?undefined:JSON.stringify(body)
   });
   const result=await response.json().catch(()=>({}));
@@ -74,16 +84,25 @@ async function request(path, actor, body, headers={}, check=false) {
 }
 connectChecks((path,actor,body,headers)=>request(path,actor,body,headers,true));
 let checkingHealth=false;
+let healthRetry, retries=0;
 async function health(){
-  if(checkingHealth)return;
+  if(checkingHealth||!online)return;
+  clearTimeout(healthRetry);
   checkingHealth=true;
   const wake=setTimeout(()=>{$('connection').textContent='Waking up…'},5000);
-  let ok=false;
-  try {ok=(await request('/health')).worker;} catch { /* Status is shown below. */ }
+  let ok=false, retry=false;
+  try {
+    const status=await request('/health');
+    ok=status.worker===true&&status.failed_jobs===0;
+  } catch(error){retry=transient(error)}
   clearTimeout(wake);
   checkingHealth=false;
-  $('connection').textContent=ok?'System online':'Reconnecting';
+  serviceReady=ok&&online;
+  if(ok)retries=0;
+  else if(retry&&retries<2)healthRetry=setTimeout(health,2000*(++retries));
+  $('connection').textContent=!online?'Offline':ok?'System online':'Reconnecting';
   $('connection').className='connection '+(ok?'online':'offline');
+  connectionNote();render();
 }
 
 function openModal(title, html){
@@ -136,7 +155,54 @@ function view(name){
 }
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));
 
+function dispatchSummary(){
+  const panel=$('dispatch-summary');
+  const ready=state.events.find(e=>e.kind==='READY');
+  const offers=state.events.filter(e=>e.kind==='offered');
+  const expired=state.events.filter(e=>e.kind==='expired');
+  const winner=state.events.find(e=>e.kind==='assigned');
+  panel.hidden=!ready;
+  panel.replaceChildren();
+  if(!ready)return;
+  const who=e=>{
+    const i=state.group.riders.findIndex(r=>r.id===e.detail?.r);
+    return i<0?'A rider':riderName(i);
+  };
+  const text=document.createElement('p');
+  const heading=document.createElement('h3');
+  heading.textContent=winner?who(winner)+' accepted the delivery':'Dispatch decisions';
+  const explanation=[];
+  if(expired.length){
+    explanation.push(who(expired[0])+' missed the 30-second window. The reservation was released.');
+    if(state.lateCode===409)explanation.push('The server rejected the late acceptance (HTTP 409).');
+  }
+  const latest=offers.at(-1);
+  const decision=latest?.detail;
+  if(decision&&decision.pressure>decision.free&&decision.radius>offers[0].detail.radius){
+    explanation.push('Demand exceeded available local slots, so dispatch widened the search to '+(decision.radius/1000)+' km.');
+  }else if(winner)explanation.push(who(winner)+' kept the same slot on acceptance.');
+  else if(terminal())explanation.push('Dispatch ended without an assignment.');
+  else if(latest&&!expired.some(e=>e.detail.offer_id===latest.detail.offer_id))
+    explanation.push('A slot is reserved for '+who(latest)+' until acceptance or expiry.');
+  else explanation.push('Dispatch is looking for a nearby rider with a fresh location and a free slot.');
+  text.textContent=explanation.join(' ');
+  const stats=document.createElement('dl');
+  const add=(label,value)=>{
+    const cell=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
+    dt.textContent=label;dd.textContent=value;cell.append(dt,dd);stats.append(cell);
+  };
+  add('Offers sent',offers.length);
+  add('Expired',expired.length);
+  if(offers.length){
+    const ms=Date.parse(offers[0].at)-Date.parse(ready.at);
+    add('Ready to first offer',ms<1000?ms+' ms':(ms/1000).toFixed(2)+' s');
+  }
+  if(latest?.detail.radius)add('Last search radius',(latest.detail.radius/1000)+' km');
+  panel.append(heading,text,stats);
+}
+
 function drawLog(){
+  dispatchSummary();
   $('log-info').textContent=state.order?
     'Order #'+state.order.id.slice(-6).toUpperCase()+' · Times in your time zone':
     'Start a delivery to see order, payment and dispatch events here.';
@@ -152,6 +218,9 @@ function drawLog(){
     if(rider!==-1){
       const m=event.detail.meters;
       meta.textContent=riderName(rider)+(m!=null?' · '+(m/1000).toFixed(2)+' km from pickup':'');
+      if(event.kind==='offered'&&event.detail.slot!=null)
+        meta.textContent+=' · Slot '+event.detail.slot+' reserved for up to 30 s';
+      if(event.kind==='expired')meta.textContent+=' · Capacity released';
     }
     details.append(title,meta);
     row.append(stamp,details);
@@ -392,7 +461,8 @@ function render() {
   $('scenario').value=state.scenario;
   $('scenario-label').textContent=$('scenario').selectedOptions[0].textContent;
   $('scenario').disabled=locked;
-  $('run').disabled=unavailable||(busy&&!auto)||!!state.signalPaused;
+  const waiting=!online||!serviceReady||checkingOffers;
+  $('run').disabled=unavailable||((busy||waiting)&&!auto)||!!state.signalPaused;
   const runLabel=auto?'Pause demo':terminal()?'Run again':order?'Resume demo':'Run live demo';
   if($('run').textContent.trim()!==runLabel)$('run').innerHTML=icon(auto?'pause':'play')+runLabel;
   $('reset').disabled=busy;
@@ -402,7 +472,7 @@ function render() {
     order.status==='READY'?(assigned?'Assigned':state.offer?'Offered':'Ready'):labels[order.status];
   const [text,note,blocked]=action();
   const label=busy?'Working…':text;
-  $('step').disabled=busy||auto||blocked===true;
+  $('step').disabled=busy||auto||waiting||blocked===true;
   if($('step').textContent!==label)$('step').innerHTML=label+icon(blocked?'clock':terminal()?'reset':'arrow');
   $('next').textContent=note;
   const stage=order?(order.status==='READY'&&assigned?3:order.status==='PLACED'&&order.paid?1:stages[order.status]):-1;
@@ -418,8 +488,9 @@ function render() {
   $('progress-text').textContent=!order?'':terminal()?'':assigned?riderName(riderIndex())+' · '+(state.order.status==='READY'?'To restaurant':'To customer'):
     state.offer?riderName(state.offer.index)+' · '+secondsLeft()+'s left':labels[order.status];
   renderSignal(assigned);
-  $('expiry').hidden=!state.lateCode;
-  $('expiry').textContent=state.lateCode?riderName(state.first.index)+' timed out · Late acceptance rejected (HTTP '+state.lateCode+')':'';
+  const expiry=state.lateCode?riderName(state.first.index)+' timed out · Late acceptance rejected (HTTP '+state.lateCode+')':'';
+  $('expiry').hidden=!expiry;
+  if($('expiry').textContent!==expiry)$('expiry').textContent=expiry;
   if(!$('demo').hidden)displayMap(state,riderIndex());
 }
 
@@ -450,7 +521,10 @@ function applyOrder(incoming) {
     }
   }
   if(terminal()){state.signalPaused=false; state.order.location=null; state.order.eta_seconds=0;}
-  if(incoming.rider_id)state.offer=null;
+  if(incoming.rider_id||terminal()){
+    state.offer=null;
+    checkingOffers=false;connectionNote();
+  }
   if(newStage)refreshLog();
   store();render();
   if(state.lateCode && !current?.rider_id && incoming.rider_id && !terminal())assignmentReply();
@@ -526,12 +600,15 @@ async function ping(i,point=state.group.positions[i]){
 }
 async function pingAll(){
   const run=state;
-  if(!run.order||terminal()||run.signalPaused||busy||heartbeat||unavailable)return;
+  if(!online||!run.order||terminal()||run.signalPaused||busy||heartbeat||unavailable)return;
   const i=riderIndex();
   try{
     heartbeat=i===-1 ? Promise.all([ping(0),ping(1)]) : ping(i);
     await heartbeat;
-  }catch(err){if(run===state)fail(err)}
+  }catch(err){
+    // A later heartbeat reports the then-current position. Never replay a lost write.
+    if(run===state&&!transient(err))fail(err);
+  }
   finally{heartbeat=null;}
 }
 $('rider-signal').onclick=async()=>{
@@ -557,21 +634,41 @@ const acceptOffer=offer=>request(riderPath(offer.index)+'/offers/'+offer.offer_i
 
 async function poll(){
   const run=state;
-  if(polling||busy||unavailable||run.order?.status!=='READY'||riderIndex()!==-1)return;
+  if(!online||polling||busy||unavailable||run.order?.status!=='READY'||riderIndex()!==-1)return;
   polling=true;
   try{
-    const results=await Promise.all(run.group.riders.map((person,i)=>request(riderPath(i)+'/offers',person)));
+    // Each rider owns a separate read. A missed response from A must not
+    // conceal B's fresh offer or disable the running demonstration.
+    const results=await Promise.allSettled(run.group.riders.map((person,i)=>request(riderPath(i)+'/offers',person)));
     if(run!==state||riderIndex()!==-1||busy)return;
-    const offers=results.flatMap((result,index)=>result.offers.map(f=>({...f,index})));
+    const failed=results.filter(result=>result.status==='rejected');
+    const fatal=failed.find(result=>!transient(result.reason));
+    if(fatal)throw fatal.reason;
+    const offers=results.flatMap((result,index)=>result.status==='fulfilled'?
+      result.value.offers.map(f=>({...f,index})):[]);
     const offer=offers.find(f=>f.order_id===state.order.id);
+    checkingOffers=!offer&&failed.length>0;
+    connectionNote();render();
     if (!offer) {
       if (state.offer && !secondsLeft()){state.offer=null;refreshLog();render();}
       return;
     }
     if(offer.offer_id===run.offer?.offer_id)return;
-    if(!run.first)run.first=offer;
-    if(offer.offer_id!==run.first.offer_id&&!run.lateCode){
+    if(!run.first){
+      // A suspended tab may have missed the whole first window. Only use
+      // the server's recorded expiry to identify an unseen previous offer.
+      if(offer.index!==0&&run.scenario==='timeout'){
+        await refreshLog();
+        if(run!==state||riderIndex()!==-1)return;
+        const first=run.events.find(e=>e.kind==='expired'&&e.detail.r===run.group.riders[0].id);
+        if(first)run.first={offer_id:first.detail.offer_id,index:0};
+      }
+      run.first??=offer;
+    }
+    if(offer.offer_id!==run.first.offer_id&&!run.lateCode&&!run.lateAttempted){
       awaitingRejection=true;
+      run.lateAttempted=true;
+      store();
       try{
         const accepted=await acceptOffer(run.first);
         if(run===state)applyOrder(accepted);
@@ -581,8 +678,8 @@ async function poll(){
         if(run!==state)return;
         run.lateCode=err.status;
       }
-      await ask('Why is my order delayed?');
-      if(run!==state)return;
+      // The late 409 is definitive. Support must never consume B's deadline.
+      ask('Why is my order delayed?');
     }
     run.offer=offer;
     nextAt=Date.now()+1800;
@@ -597,9 +694,10 @@ async function move(status,actor){
 }
 
 async function advance(){
-  if(busy||awaitingRejection||action()[2])return;
+  if(!online||!serviceReady||checkingOffers||busy||awaitingRejection||action()[2])return;
   busy=true;toast();render();
   let delay=1750;
+  const paying=state.order?.paid===false;
   try{
     // Never let a keep-alive overwrite a subsequent position update.
     if(heartbeat)await heartbeat;
@@ -657,7 +755,9 @@ async function advance(){
     auto=false;
     if(state.order)await snapshot().catch(()=>{});
     if(err.status===409&&riderIndex()===-1&&state.order?.status==='READY')state.offer=null;
-    fail(err);
+    if(paying&&state.order?.paid&&transient(err)){
+      toast('The payment reply was interrupted. The order shows paid. Resume the demo to continue.');
+    }else fail(err);
   }finally{
     nextAt=Date.now()+delay;busy=false;store();render();
   }
@@ -665,6 +765,7 @@ async function advance(){
 
 function fresh(repeat=false){
   stream?.abort(); connected=false;auto=false;asking=false;unavailable=false;
+  checkingOffers=false;connectionNote();
   pendingAssignment=false;
   resetMap();
   timeOffset=0;
@@ -712,10 +813,40 @@ setInterval(()=>{
 setInterval(poll,850);
 setInterval(pingAll,5000);
 setInterval(health,30000);
+window.addEventListener('offline',()=>{
+  online=false;
+  connected=false;
+  $('connection').textContent='Offline';
+  $('connection').className='connection offline';
+  connectionNote();render();
+});
+async function resync(){
+  if(!navigator.onLine)return;
+  online=true;
+  const run=state;
+  health();
+  if(!run.order||terminal()||busy||unavailable)return;
+  try{
+    await snapshot();
+    if(run!==state||terminal()||busy||unavailable)return;
+    if(!connected)track(run);
+    poll();refreshLog();
+  }catch(error){if(run===state&&!transient(error))fail(error)}
+}
+window.addEventListener('online',resync);
+window.addEventListener('pageshow',event=>{if(event.persisted)resync()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resync()});
 setInterval(()=>{
-  if(!connected&&state.order&&!terminal()&&!busy&&!unavailable)snapshot().catch(fail);
+  const run=state;
+  if(online&&!connected&&state.order&&!terminal()&&!busy&&!unavailable)
+    snapshot().catch(error=>{if(run===state&&!transient(error))fail(error)});
 },6000);
 render();drawMessages();drawLog();health();
 if(state.order&&!terminal()){
-  snapshot().then(()=>{track(state);pingAll();poll()}).catch(fail);
+  const run=state;
+  snapshot().then(()=>{if(run===state){track(run);pingAll();poll()}}).catch(error=>{
+    if(run!==state)return;
+    if(transient(error))track(run);
+    else fail(error);
+  });
 }

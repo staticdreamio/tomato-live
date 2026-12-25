@@ -81,13 +81,15 @@ jobs:
       - run: python -m pip install playwright==1.55.0
       - run: python -m playwright install chromium --only-shell
       - run: python ci/browser.py
+      - name: Verify mobile recovery and lost payment response on loopback
+        run: python ci/resilience.py
       - name: Confirm the delivered orders survived a container replacement
         run: |
           delivered() {
             docker compose exec -T postgres psql -U tomato -Atc "select id from orders where status='DELIVERED' order by id"
           }
           before=$(delivered)
-          test "$(echo "$before" | wc -l)" -eq 4
+          test "$(echo "$before" | wc -l)" -eq 6
           docker compose up --force-recreate -d --scale worker=2
           curl -fsS --retry 20 --retry-all-errors --retry-delay 2 localhost:8765/health
           test "$(delivered)" = "$before"

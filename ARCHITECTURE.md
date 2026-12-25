@@ -1,5 +1,7 @@
 # How Tomato Live assigns a rider
 
+**Reading the demo.** Activity derives the offer count, search radius, time to first offer and released capacity from one authorized order history. It uses the difference between the first offered and READY timestamps, rounded to browser millisecond precision. Operator metrics remain administrator-only. The browser records HTTP 409 only after seeing a rejected acceptance. A support response can finish independently of assignment. On reconnect, the current snapshot and event history reconcile changes made while the tab was away.
+
 ```mermaid
 flowchart LR
   C[Customer] --> A[FastAPI]

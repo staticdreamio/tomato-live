@@ -7,11 +7,13 @@ Tomato Live follows a delivery from checkout to drop-off. The browser runs a rea
 ## Try it without a login
 
 1. Choose a meal and quantity, then select **Run live demo**. The restaurant accepts the order and marks it ready. Watch the first rider collect and deliver it.
-2. Select **Reset demo**, choose **Rider timeout**, then run again. Wait for the 30-second clock. The old offer is rejected with HTTP 409 and Rider B takes over. Compare the event times in **Activity**.
+2. Select **Reset demo**, choose **Rider timeout**, then run again. Wait for the 30-second clock. The old offer is rejected with HTTP 409 and Rider B takes over. Open **Activity** to compare the offers, slot releases, search radius and elapsed time from READY to the first offer.
 3. Open **Checks** → **Run dispatch checks**. Watch two independent orders reach one rider outside the local search area. Compare each route ETA with the corresponding customer's ETA. Once the route is empty, select **Check support limit** to see one account receive HTTP 429 while another receives HTTP 200. This takes up to 42 support requests on separate sample accounts and leaves your main demo untouched.
 4. For manual control, start with **Place order** and follow the changing button. You can pause, ask **Why is it delayed?**, reload the tab or resume automatically. A pause leaves the server's offer clock running.
 
-In **Order support**, try “What is slowing down my order?” and expand **View evidence** to see the tools and server time. A resolved expiry is historical. An unknown reason means there is no current verified cause.
+In **Order support**, try “What is delaying my order?” or “The ETA went up again. What's going on?” and expand **View evidence** to see the tools and server time. A resolved expiry is historical. An unknown reason means there is no current verified cause.
+
+**If the connection drops**, wait for **System online**. Reopening the tab from the background checks the current order and pending offers. If the demo pauses during payment, check the order status before resuming. A confirmed payment appears as **Paid**. The server clock continues while the tab is offline.
 
 **Test a missing rider update.** After Rider B takes over, select **Pause rider updates**. The delivery pauses but the tracking stream stays connected. After 60 seconds without a location update, the ETA disappears. Ask **Why is it delayed?** and compare the last known rider update with the earlier expiry. Select **Resume rider updates** to get a new ETA, then **Resume demo**. See the [recorded example](docs/evidence/fault/timeout.json) for a run with a worker restart.
 
@@ -164,6 +166,8 @@ Run sequentially. Independent rider clocks start across the first five seconds a
 The fault preset restarts one launcher-owned worker and waits through a real 30-second expiry and 60 seconds of silence after pickup. The default, eval and fault presets export replay files when given an output path. Use ordinary Python with assertions enabled. [Results and limitations](docs/coverage.md).
 
 ## Support configuration
+
+Run `python test_support_routing.py` for a JSON report on 84 fixed questions. It compares the selected tools and exact answer with an expired-offer fixture and exits unsuccessfully on any mismatch. It never contacts a provider. See [reproduction and limits](docs/coverage.md).
 
 By default a small local text classifier chooses read tools with no network calls. Set MODEL_ENABLED=1, OPENAI_API_KEY and MODEL to opt into hosted function selection. MODEL_URL can specify a compatible chat completions endpoint. This sends the question to that provider. Only zero-argument allowlisted tools can run. Provider errors use the local fallback. Status and ETA are rendered from authorized data. See support.py for the training examples and test_support.py for routing and failure cases.
 

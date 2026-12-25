@@ -40,6 +40,7 @@
       <button class="button primary" id="run-checks" hidden><i data-icon="play"></i><span>Run dispatch checks</span></button>
     </section>
     <div class="error" id="error" role="alert" hidden></div>
+    <div id="recovery" role="status" hidden></div>
     <div class="layout" id="demo">
       <section class="map card" aria-label="Schematic delivery map of Bandra">
         <div class="geography" id="geography">
@@ -104,7 +105,7 @@
           <button id="rider-signal" type="button" aria-describedby="signal-note"></button>
           <small id="signal-note" role="status"></small>
         </div>
-        <div id="expiry" hidden></div>
+        <div id="expiry" role="status" hidden></div>
       </section>
       <section class="card support">
         <div class="section-title">
@@ -126,6 +127,7 @@
         <button class="quiet" data-view="demo"><i data-icon="back"></i>Back to demo</button>
       </div>
       <p id="log-info"></p>
+      <section id="dispatch-summary" aria-label="Dispatch decisions" hidden></section>
       <ol id="events"></ol>
     </section>
     <section id="checks" aria-label="Live checks" hidden>

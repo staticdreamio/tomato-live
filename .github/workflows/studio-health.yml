@@ -17,11 +17,16 @@ jobs:
             exit 0
           fi
           for attempt in 1 2; do
-            if curl --fail --silent --show-error --max-time 110 https://tomato-live-studio.onrender.com/health |
+            if curl --fail --silent --show-error --max-time 110 \
+              --write-out "%{stderr}Health attempt $attempt returned HTTP %{response_code} in %{time_total} seconds\\n" \
+              https://tomato-live-studio.onrender.com/health |
               jq -e '.worker == true and .failed_jobs == 0'; then
+              if [[ $attempt == 2 ]]; then
+                echo "::warning::Studio recovered on retry. Check first-response timing before a demo."
+              fi
               exit 0
             fi
-            sleep 8
+            if [[ $attempt == 1 ]]; then sleep 8; fi
           done
           echo "::error::Studio health failed twice. Check Render and the worker recovery runbook."
           exit 1

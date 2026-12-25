@@ -10,6 +10,10 @@ For a concrete regression, test_brief_nearest_update held a position write while
 
 ## Browser walkthrough
 
+**Explain the handoff in Activity.** Open the order events after the second rider accepts. Read out the first offer time, the expired reservation and the second search radius. The summary uses this order’s committed events. The HTTP 409 appears only after the browser receives the rejection. A released slot and an observed rejection are separate facts.
+
+**One reproducible failure.** Drop a rider lookup and hold back the support response in [the local recovery check](../ci/resilience.py). Before the change a failed read stopped automatic progression and a slow reply held up the next offer. Now the browser reads the rider results independently and lets the next rider accept while support loads. Explain why automatically resending an interrupted payment would be risky and how the paid order snapshot resolves an uncertain response.
+
 Open [Tomato Live](https://tomato-live-studio.onrender.com/). Allow time for the free instance to wake. Select **Rider timeout** and **Run live demo**. Follow the order total and signed mock payment. While the first rider considers the offer, open **Activity** to show when the restaurant marked it ready. Switch back to **Live demo**. Let the full 30 seconds elapse. Point out the rejected late acceptance and the second rider. Ask why the order was delayed. Follow the remaining distance and ETA to pickup and delivery. Open **Activity** again to show the single assignment.
 
 For a shorter run choose **Standard**. To narrate every step yourself, start with **Place order**. Reloading restores the order paused. Resume with the top button. This is a synthetic delivery. Only the map and participants are simulated along with the mock payment. The worker, clock, order history, stream and support lookups run on the deployed service.
