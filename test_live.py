@@ -573,6 +573,44 @@ def test_demo():
     main(local=True)
 
 
+def test_public_demo_without_operator_access(monkeypatch, capsys):
+    from verify_live import main
+
+    for name in ("WEBHOOK_SECRET", "JWT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ADMIN_TOKEN", "not-for-a-demo")
+    send = httpx.Client.send
+    writes, tokens = [], []
+
+    def check(client, request, **kwargs):
+        path = request.url.path
+        assert not path.startswith("/api/admin")
+        assert path not in ("/api/payments/webhook", "/api/eval/actors")
+        assert "x-signature" not in request.headers
+        if request.method == "POST":
+            writes.append(path)
+        if path in ("/health", "/demo/session"):
+            assert "authorization" not in request.headers
+        else:
+            assert request.headers["authorization"] in {"Bearer " + t for t in tokens}
+        response = send(client, request, **kwargs)
+        if path == "/demo/session":
+            group = response.json()
+            for role in ("customers", "restaurants", "riders"):
+                tokens.extend(a["token"] for a in group[role])
+        return response
+
+    monkeypatch.setattr(httpx.Client, "send", check)
+    main(local=True, public_demo=True)
+    output = capsys.readouterr().out
+    assert len(tokens) == 4 and not any(t in output for t in tokens)
+    assert writes.count("/demo/session") == 1
+    assert sum(p.endswith("/pay") for p in writes) == 1
+    assert sum(p.endswith("/accept") for p in writes) == 2
+    assert "late A | expected 409 | observed 409" in output
+    assert "DELIVERED" in output and "PASS" in output
+
+
 def test_saved_workloads():
     from docs.review_probes import check_saved_workloads
 

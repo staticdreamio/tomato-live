@@ -1,5 +1,13 @@
 # Tomato Live | Release checks
 
+## 26 December · Reviewer and operator checks
+
+Start with `python verify_live.py --health-only` using the [Studio URL](../README.md#free-evaluation-instance). To observe a real expiry with no operator credentials, run [the public demo](../README.md#verify-a-live-handoff). For a repeatable local run use `python local.py verify_live.py --public-demo`. This mode and the read-only flag are mutually exclusive. No private keys, operator routes or externally signed webhook requests are used by the public client.
+
+If a write loses its response, inspect the order history before repeating an action. The readiness loop ends before the first session request. A new public run starts a separate order. Inspect the [sample transcript](evidence/public-handoff.txt) for an example of the full sequence.
+
+To rehearse the scheduled monitor on Linux, run `bash ci/monitor_test.sh` from the repository root with jq installed. The test replaces the clock, network and sleeps with fixtures. A recovered probe emits a warning. An invalid worker response, quota response or redirect ends the run. A persistent gateway outage exhausts four health reads. The schedule remains every eight hours with a cutoff after 31 January 2027 IST.
+
 ## 25 December · Browser connection recovery
 
 Open Studio and confirm **System online** and an enabled **Run live demo** on a fresh tab. The browser checks `/health` without caching. A slow first check shows **Waking up…** after 3.5 seconds. **Retry now** cancels the outstanding check and starts a fresh read. Each read times out after 12 seconds. After failures the browser waits 2, 4, 8, 16 and then 30 seconds between attempts, respecting longer server delays. A healthy response restores the normal 30-second interval.
@@ -15,7 +23,7 @@ $env:BASE_URL = "https://tomato-live-studio.onrender.com"
 python verify_live.py --health-only
 ~~~
 
-The first request is an anonymous `GET /health`. The verifier accepts HTTP 200 with a JSON boolean `worker` set to true and integer `failed_jobs` equal to zero. It follows no redirects. It allows three attempts total, with a four-second pause between attempts and a 45-second HTTPX timeout per network operation. Only a network error, timeout or a 502, 503 or 504 without a JSON object permits another attempt. A structured worker error, a quota response or a bad success body stops the check.
+The first request is an anonymous `GET /health`. The verifier accepts HTTP 200 with a JSON boolean `worker` set to true and integer `failed_jobs` equal to zero. It follows no redirects. There are at most four attempts. After consecutive failures the pauses are 4, 20 and 36 seconds, with a 45-second HTTPX timeout per network operation. Only a network error, interrupted response, timeout or a 502, 503 or 504 without a JSON object permits another attempt. A structured worker error, a quota response or a bad success body stops the check.
 
 |JSON field|Meaning|
 |---|---|
@@ -137,6 +145,6 @@ For a controlled deployment check, supply BASE_URL, the matching mock WEBHOOK_SE
 
 The original deployment follows main. The earlier candidate follows codex/release-72c5492. The studio uses manual releases from codex/live-studio. [Render's free allowance](https://render.com/docs/free) is shared across the workspace. On 21 December before rollout the dashboard showed 6.9 of 750 instance hours and 3 of 500 build minutes. In a 31-day month, six studio probes, three original probes and three independent readiness checks daily would consume about 93 running hours at 15 minutes each if every probe caused a separate wake. Real usage also includes spin-up, retries, testing and visitors. Check the dashboard weekly.
 
-Review [the scheduled health check](../.github/workflows/studio-health.yml) for failures. It probes the public worker and retries once. The database also records the latest completed probe in tomato_ops.studio_status. A failed Actions run is visible in GitHub. Personal notification settings determine who receives alerts. Free hosting can sleep and the scheduler may run late.
+Review [the scheduled health check](../.github/workflows/studio-health.yml) for failures. It probes the public worker up to four times and warns on recovery. The database also records the latest completed probe in tomato_ops.studio_status. A failed Actions run is visible in GitHub. Personal notification settings determine who receives alerts. Free hosting can sleep and the scheduler may run late.
 
 The 21 December baseline used 42b87f7 for the API reference and 0d205ee before the Checks view. The current rollback target is listed at the top of this guide.

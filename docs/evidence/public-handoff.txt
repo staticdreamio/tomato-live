@@ -1,0 +1,29 @@
+26 December 2026 | Studio HTTPS | server ae4ef99a7d09ce39b5bf7ec7d3eb96f9c79dbbd3
+Command: python verify_live.py --public-demo
+One isolated synthetic delivery. No operator credentials supplied.
+
+{"utc": "2026-12-26T17:23:36.090591+00:00", "first": {"status": 200, "worker": true, "failed_jobs": 0, "seconds": 1.304}, "requests": [{"status": 200, "worker": true, "failed_jobs": 0, "seconds": 1.304}], "retries": 0, "elapsed_seconds": 1.304, "ready_seconds": 1.304}
+  0.92s riders A and B | expected [1, 1] | observed [1, 1]
+  1.44s identical retry | expected True | observed True
+  1.67s mock payment | expected True | observed True
+  1.82s transition | expected ACCEPTED | observed ACCEPTED
+  1.97s transition | expected READY | observed READY
+4.13s pending slot for A, deadline 2026-12-26T17:24:10.038889Z
+32.92s pending slot for B, deadline 2026-12-26T17:24:40.360353Z
+ 33.73s late A | expected 409 | observed 409
+ 34.65s A expiry count | expected 1 | observed 1
+ 34.65s delay before assignment | expected OFFER_TIMEOUT | observed OFFER_TIMEOUT
+expiry 2026-12-26T17:24:10.343481Z OFFER_TIMEOUT
+ 35.59s winner matches offered rider | expected True | observed True
+ 36.67s initial frame | expected READY | observed READY
+ 37.69s movement | expected 19.06 | observed 19.06
+ETA seconds 1110 to 395
+ 37.92s tracking matches order details | expected True | observed True
+local ['get_order'] Order status is READY. Rider at 19.06000, 72.83300. Estimated seconds remaining 395.
+local ['get_order', 'get_delay', 'get_timeline'] Order status is READY. Rider at 19.06000, 72.83300. Estimated seconds remaining 395. No verified delay cause. Earlier offer expired at 2026-12-26T17:24:10.343481Z.
+ 38.88s transition | expected PICKED_UP | observed PICKED_UP
+ 39.18s picked up | expected PICKED_UP | observed PICKED_UP
+ 39.33s transition | expected DELIVERED | observed DELIVERED
+ 39.55s remaining stops for order | expected 0 | observed 0
+History verified one payment and one winner (B). Deadline to B offer: 0.325s
+PASS

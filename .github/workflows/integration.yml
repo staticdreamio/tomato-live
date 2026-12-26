@@ -25,13 +25,15 @@ jobs:
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
       - run: ruff check .
       - run: ruff format --check .
+      - name: Rehearse availability checks without contacting Studio
+        run: bash ci/monitor_test.sh
       - run: python local.py -m pytest -q
       - name: Check the single-worker Studio profile
         env:
           TEST_PROFILE: studio
         run: >-
           python local.py -m pytest -q -k
-          "locked_orders or brief_nearest or snapshot_parity or missing_position or matching_role or test_demo or supply_wakeup or delay_after_timeout"
+          "locked_orders or brief_nearest or snapshot_parity or missing_position or matching_role or test_demo or test_public_demo or supply_wakeup or delay_after_timeout"
       - name: Inspect dispatch plans and check the availability batch limits
         run: python local.py plans.py
       - run: python local.py recovery

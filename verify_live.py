@@ -99,13 +99,19 @@ def readiness(client):
     utc = datetime.now(timezone.utc).isoformat()
     requests = []
     ready = False
-    for attempt in range(3):
-        if attempt:
-            time.sleep(4)
+    # Quick gateway errors can exhaust several attempts before a free
+    # instance has even started. Space reads out to cover a full minute.
+    for pause in (0, 4, 20, 36):
+        if pause:
+            time.sleep(pause)
         sent = time.monotonic()
         try:
             response = client.get("/health", timeout=45, follow_redirects=False)
-        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+        except (
+            httpx.TimeoutException,
+            httpx.NetworkError,
+            httpx.RemoteProtocolError,
+        ) as exc:
             result = {"status": type(exc).__name__}
             retry = True
         else:
@@ -140,7 +146,7 @@ def readiness(client):
     }
 
 
-def main(local=False, *, health_only=False):
+def main(local=False, *, health_only=False, public_demo=False):
     target = urlsplit(URL)
     loopback = (
         local
@@ -163,6 +169,9 @@ def main(local=False, *, health_only=False):
     if report["ready_seconds"] is None:
         raise SystemExit("Worker not ready. Stopping before any writes.")
     if health_only:
+        return
+    if public_demo:
+        demo(origin=URL, public_demo=True)
         return
     if not os.getenv("WEBHOOK_SECRET"):
         raise SystemExit("Set WEBHOOK_SECRET before running the full check.")
@@ -246,7 +255,7 @@ def main(local=False, *, health_only=False):
 
     try:
         httpx.Client.send = record
-        demo()
+        demo(origin=URL)
     finally:
         httpx.Client.send = original
     assert passed == required, required - passed
@@ -255,10 +264,20 @@ def main(local=False, *, health_only=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--health-only",
         action="store_true",
         help="Report startup readiness without credentials or writes",
     )
+    mode.add_argument(
+        "--public-demo",
+        action="store_true",
+        help="Create one isolated demo order and verify real rider expiry without operator credentials",
+    )
     args = parser.parse_args()
-    main(local=os.getenv("TOMATO_ISOLATED") == "1", health_only=args.health_only)
+    main(
+        local=os.getenv("TOMATO_ISOLATED") == "1",
+        health_only=args.health_only,
+        public_demo=args.public_demo,
+    )

@@ -1,5 +1,16 @@
 # Rehearsal guide
 
+## Demonstrate the handoff from a fresh clone
+
+Start the [public CLI demo](../README.md#verify-a-live-handoff) early enough to let the real offer expire. The browser and CLI create separate orders. Finish one story before switching views.
+
+1. Point out the identical checkout retry. The server signs a single mock payment for this session. The separate operator test checks webhook replay.
+2. During A's countdown, explain why a pending offer consumes a rider slot. The database checks its deadline after taking the locks. An early request can still lose if it waits too long for a lock.
+3. Compare the late 409 with B's assignment. Before B accepts, support identifies the expired offer. Once B is assigned, the old expiry stays in the timeline but no longer explains a current delay.
+4. Show the change in ETA, agreement between the stream and the order snapshot, then the empty route after delivery. The closing number measures the time from A's deadline to B's recorded offer. It excludes A's original 30 seconds and B's acceptance time.
+
+This is one end-to-end example. Use the [concurrency tests](../test_live.py) and trace audits for claims about many simultaneous orders.
+
 ## Start with the three engineering decisions
 
 1. **One winner per order**. Point to the pending and active partial unique indexes in 001.sql and the numbered slots in worker._attempt. Show the two different deliveries sharing one rider in **Checks**. A reservation consumes capacity before acceptance. A second order can use another slot.

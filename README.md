@@ -4,6 +4,8 @@
 
 Tomato Live follows a delivery from checkout to drop-off. The browser runs a real order through the dispatch API. Payments, meals and rider positions are simulated. The map is a schematic of Bandra, Mumbai.
 
+For a terminal demonstration, [verify one live rider handoff](#verify-a-live-handoff) using only Python and the public URL. No database, API keys or operator account are needed.
+
 ## Try it without a login
 
 1. Choose a meal and quantity, then select **Run live demo**. The restaurant accepts the order and marks it ready. Watch the first rider collect and deliver it.
@@ -32,6 +34,27 @@ See the [verification tracker](docs/coverage.md) for current results and [releas
 |Support and operations|Free local tool selection, reason codes, evidence time and paginated operations view|Order support, test_no_rider_explanation and test_admin_pagination|
 |Batching, surge and limits|Two verified stops, a larger search under pressure and customer-specific quotas|Checks in the browser|
 |Verification|Real PostgreSQL races, independent trace replay, 200 and 300-order presets, restart and failure tests|[Evidence and scope](docs/release-checks.md) and [Actions](https://github.com/staticdreamio/tomato-live/actions)|
+
+## Verify a live handoff
+
+From a fresh clone, use Python 3.13 in a virtual environment. Run `python -m pip install -r requirements.txt`, then choose one of the following.
+
+**PowerShell**
+
+~~~powershell
+$env:BASE_URL = "https://tomato-live-studio.onrender.com"
+python verify_live.py --public-demo
+~~~
+
+**macOS or Linux**
+
+~~~sh
+BASE_URL=https://tomato-live-studio.onrender.com python verify_live.py --public-demo
+~~~
+
+This creates **one synthetic order** in a fresh, isolated group. Allow one real 30-second offer window plus network and startup time. The script checks that repeating checkout returns the same order and asks the server to sign one mock payment. Watch for A's late HTTP 409, the timeout explanation, B's assignment and an ETA change over the tracking stream. It compares the stream with the order and support replies, then checks the delivered order's history against the two original offer IDs. **PASS** requires exactly one payment and one assignment in that history.
+
+Use `--health-only` instead for a read-only probe. The [operator check](#free-evaluation-instance) separately exercises the raw webhook, replay rejection and admin access. Keep load tests on a private instance.
 
 ## Run the command-line demo
 

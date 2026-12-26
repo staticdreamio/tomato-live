@@ -7,9 +7,41 @@ import httpx
 import pytest
 
 import verify_live
+from demo import check_handoff
 
 
 OK = {"worker": True, "failed_jobs": 0}
+
+
+def test_handoff_rejects_extra_winner_wrong_offer_and_early_expiry():
+    first = {"offer_id": "first", "deadline": "2026-12-26T00:00:30Z"}
+    second = {"offer_id": "second"}
+    riders = [{"id": "a"}, {"id": "b"}]
+
+    def event(kind, rider, offer, seconds):
+        return dict(
+            kind=kind,
+            detail=dict(r=rider, offer_id=offer),
+            at=f"2026-12-26T00:00:{seconds:02d}Z",
+        )
+
+    history = [
+        {"kind": "paid"},
+        event("offered", "a", "first", 0),
+        event("expired", "a", "first", 30),
+        event("offered", "b", "second", 31),
+        event("assigned", "b", "second", 32),
+        {"kind": "DELIVERED"},
+    ]
+    assert check_handoff(history, first, second, riders) == 1
+    for broken in [
+        history[:4] + [event("assigned", "a", "first", 31)] + history[4:],
+        history[:2] + [event("expired", "a", "first", 29)] + history[3:],
+        history[:4] + [event("assigned", "b", "first", 32)] + history[5:],
+        [{"kind": "paid"}] + history,
+    ]:
+        with pytest.raises(AssertionError):
+            check_handoff(broken, first, second, riders)
 
 
 @pytest.fixture
@@ -59,7 +91,9 @@ def test_healthy_without_credentials(probe, capsys):
     assert calls == [("GET", "/health")]
 
 
-@pytest.mark.parametrize("failure", [502, 503, 504, "ConnectError", "ReadTimeout"])
+@pytest.mark.parametrize(
+    "failure", [502, 503, 504, "ConnectError", "ReadTimeout", "RemoteProtocolError"]
+)
 def test_recovery_retains_first_failure(probe, capsys, failure):
     calls, replies = probe
     failed = (
@@ -79,17 +113,29 @@ def test_recovery_retains_first_failure(probe, capsys, failure):
     assert calls == [("GET", "/health")] * 2
 
 
+def test_gateway_recovery_after_two_fast_failures(probe, capsys):
+    calls, replies = probe
+    replies.extend(
+        [httpx.Response(502), httpx.Response(502), httpx.Response(200, json=OK)]
+    )
+    verify_live.main(health_only=True)
+    report = json.loads(capsys.readouterr().out)
+    assert report["ready_seconds"] == 24.75
+    assert report["first"]["status"] == 502 and report["retries"] == 2
+    assert calls == [("GET", "/health")] * 3
+
+
 def test_exhaustion_prevents_all_writes(probe, capsys):
     calls, replies = probe
-    replies.extend(httpx.Response(502) for _ in range(3))
+    replies.extend(httpx.Response(502) for _ in range(4))
     with pytest.raises(SystemExit, match="not ready"):
         verify_live.main()
     report = json.loads(capsys.readouterr().out)
     assert report["first"]["status"] == 502
     assert report["ready_seconds"] is None
-    assert report["elapsed_seconds"] == 8.75
-    assert report["retries"] == 2
-    assert calls == [("GET", "/health")] * 3
+    assert report["elapsed_seconds"] == 61.0
+    assert report["retries"] == 3
+    assert calls == [("GET", "/health")] * 4
 
 
 @pytest.mark.parametrize(
@@ -141,6 +187,23 @@ def test_missing_payment_secret_stops_before_actor_creation(probe):
     with pytest.raises(SystemExit, match="WEBHOOK_SECRET"):
         verify_live.main()
     assert calls == [("GET", "/health")]
+
+
+def test_public_demo_checks_readiness_before_writes(probe):
+    calls, replies = probe
+    replies.append(httpx.Response(503, json={"error": {"message": "Worker unhealthy"}}))
+    with pytest.raises(SystemExit, match="not ready"):
+        verify_live.main(public_demo=True)
+    assert calls == [("GET", "/health")]
+
+
+def test_public_session_is_never_retried(probe, monkeypatch):
+    calls, replies = probe
+    monkeypatch.setenv("ADMIN_TOKEN", "not-for-a-demo")
+    replies.extend([httpx.Response(200, json=OK), httpx.Response(503)])
+    with pytest.raises(httpx.HTTPStatusError):
+        verify_live.main(public_demo=True)
+    assert calls == [("GET", "/health"), ("POST", "/demo/session")]
 
 
 @pytest.mark.parametrize(
